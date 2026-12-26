@@ -1,3 +1,4 @@
+import { SITE_WHATSAPP_LABEL } from './site'
 import { fleetIntent, ordinal } from './bw-fleet-intent'
 import { type Channel, db, writeKey } from './bw-server'
 import { conversation, preferences, type Preferences } from './bw-mar'
@@ -123,11 +124,11 @@ export function parse(m: string, context: unknown, locale?: string) {
     (n) => nums[n],
   )
   const english =
-    /\b(boats|yachts|what else|another one|other options|people|guests|hours|quote|price|how much|hello|hi|yachts for|can i|please|adults|booking|available|availability|private|what|where|recommend|birthday|thank you|thanks|crew|music|family|swim|drinks|how are you)\b/.test(
+    /\b(advisor|how do i|phone number|call me|follow up|contact|someone|help me|boats|yachts|what else|another one|other options|people|guests|hours|quote|price|how much|hello|hi|yachts for|can i|please|adults|booking|available|availability|private|what|where|recommend|birthday|thank you|thanks|crew|music|family|swim|drinks|how are you)\b/.test(
       value,
     )
   const spanish =
-    /\b(embarcaciones|barcos|yates|flota|personas|precio|cotizar|cuanto|horas|hola|somos|quiero|asesor|adultos|privado|privada|que|cumple|recomiendas|gracias|hola|nadar|somos|incluye)\b/.test(
+    /\b(seguimiento|contacten|contactarme|ayuda|hablar|asesora|embarcaciones|barcos|yates|flota|personas|precio|cotizar|cuanto|horas|hola|somos|quiero|asesor|adultos|privado|privada|que|cumple|recomiendas|gracias|hola|nadar|somos|incluye)\b/.test(
       value,
     )
   const language: 'es' | 'en' = english
@@ -217,6 +218,42 @@ export function requestNotes(ctx: unknown) {
     .join(' · ')
 }
 
+// Only use catalog names and validated trip fields. Never forward the transcript,
+// contact form, session identifier or the guest's spending limit to WhatsApp.
+function whatsappDraft(context: Context) {
+  const en = context.language === 'en'
+  const vessel = fleet.find(
+    (f) => f[0] === (context.yacht || context.focus),
+  )?.[1]
+  const details = [
+    vessel,
+    context.guests && context.guests + (en ? ' guests' : ' personas'),
+    context.hours && context.hours + (en ? ' hours' : ' horas'),
+    context.occasion &&
+      (en
+        ? {
+            birthday: 'Birthday',
+            anniversary: 'Couple',
+            friends: 'Friends',
+            family: 'Family',
+            bachelorette: 'Celebration',
+          }
+        : {
+            birthday: 'Cumpleaños',
+            anniversary: 'En pareja',
+            friends: 'Amigos',
+            family: 'Familia',
+            bachelorette: 'Despedida',
+          })[context.occasion],
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  const greeting = en
+    ? 'Hi Blue Waves! I’m coming from the website chat. Can you help me plan a yacht trip?'
+    : '¡Hola, Blue Waves! Vengo del chat de la web. ¿Me ayudan a revisar precios y disponibilidad?'
+  return details ? greeting + '\n' + details : greeting
+}
+
 async function price(v: Vessel, p: number, h: number) {
   const [code, title, , included, max, byHour] = v
   if (p > max) return null
@@ -283,12 +320,33 @@ export async function respond(
   const { guests: p, language, budget } = context
   const earlier = parse('', prev, locale)
   const say = (es: string, en: string) => (language === 'en' ? en : es)
+  const direct =
+    say('Déjanos un mensaje aquí', 'Send us a message here') +
+    '\n' +
+    SITE_WHATSAPP_LABEL
   const out = (output: string, topic: string, open = false) => {
     context.topic = topic
+    const showWhatsApp =
+      source === 'web' &&
+      (output.endsWith(direct) ||
+        ['unpriced', 'fleetinfo', 'pets'].includes(topic) ||
+        (topic === 'boat' &&
+          output.includes(say('revise la ficha', 'check the exact boat'))))
+    if (showWhatsApp)
+      output = [
+        output.endsWith(direct)
+          ? output.slice(0, -direct.length).trim()
+          : output,
+        direct,
+      ]
+        .filter(Boolean)
+        .join('\n\n')
     return {
       output,
       context,
-      open: open && source === 'web',
+      showWhatsApp,
+      whatsappDraft: source === 'web' ? whatsappDraft(context) : undefined,
+      open: open && source === 'web' && !showWhatsApp,
       showFleet:
         source === 'web' &&
         [
@@ -303,22 +361,27 @@ export async function respond(
   }
   const follow =
     source === 'web'
-      ? say(
-          'Si quieres, toca «Pedir seguimiento» y un asesor te ayuda a revisarlo.',
-          'Choose “Request follow-up” if you’d like an advisor to check it with you.',
-        )
+      ? direct
       : say(
           'Para autorizar el seguimiento, envía CONTACTO seguido de tu número con código de país y tu nombre.',
           'To request follow-up, send CONTACT followed by your international phone number and name.',
         )
   if (
-    (/\b(asesor|contacto|contact|agent|advisor|humano|llamame|llamen|contacten)\b/.test(
+    (/\b(asesor(?:a|es)?|contacto|contact|contactar(?:los|me|te)?|agent|advisor|humano|llamame|llamen|contacten|hablar con (?:alguien|una persona)|seguimiento|tel(?:efono)?|numero de contacto|su numero|tu numero|algun numero|pasame el numero|cual es el numero|dame el numero|hablar con ustedes|wh?ats?ap+p?|whats(?! (?:included|the|a|your favorite|on|it|up|for|there|available))|wasap+|wasape|wsp|phone number|call me|follow up|talk to someone)\b/.test(
       input,
     ) &&
       !/\b(eres|are you)\b/.test(input)) ||
     /\d{7}/.test(input)
   )
-    return out(follow, 'contact')
+    return out(
+      (source === 'web'
+        ? say(
+            '¡Claro! Un asesor de Blue Waves te ayuda a revisar tu plan.',
+            'Of course! A Blue Waves advisor can help you plan the trip.',
+          ) + ' '
+        : '') + follow,
+      'contact',
+    )
   const reset =
     /\b(empezar de nuevo|reiniciar|otro viaje|start over|new trip)\b/.test(
       input,
@@ -530,8 +593,8 @@ export async function respond(
     return out(
       (info.text ? info.text + '\n\n' : '') +
         say(
-          'La fecha y la hora las confirma un asesor con la tripulación. Por aquí sí puedo orientarte con el paseo y el precio.',
-          'An advisor can confirm the date and time with the crew. I can help with the trip and pricing.',
+          'Un asesor puede revisar la fecha y la hora con la tripulación.',
+          'An advisor can check the date and time with the crew.',
         ) +
         ' ' +
         follow,
@@ -661,7 +724,7 @@ export async function respond(
     if (earlier.topic === 'fallback' || earlier.topic === 'unknown')
       return out(
         say(
-          'Ese detalle sí prefiero dejarlo en manos del equipo para darte información correcta.',
+          'El equipo te puede ayudar a confirmar ese detalle.',
           'I’d like our team to check that detail for you.',
         ) +
           ' ' +

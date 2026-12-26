@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { localAnswer } from '@/lib/bw-local'
 import { usePathname } from 'next/navigation'
-import { getWhatsAppUrl, SITE_INSTAGRAM } from '@/lib/site'
+import { getWhatsAppUrl, SITE_INSTAGRAM, SITE_WHATSAPP_LABEL } from '@/lib/site'
 import {
   MessageCircleMore,
   X,
@@ -19,6 +19,7 @@ type Message = {
   role: 'user' | 'assistant'
   text: string
   showFleet?: boolean
+  whatsappUrl?: string
 }
 
 export default function Concierge() {
@@ -37,8 +38,10 @@ export default function Concierge() {
   const [follow, setFollow] = useState(false)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
-  const whatsapp = getWhatsAppUrl(
-    english ? 'I would like a yacht quote.' : 'Quisiera cotizar un yate.',
+  const [whatsapp, setWhatsapp] = useState(() =>
+    getWhatsAppUrl(
+      english ? 'I would like a yacht quote.' : 'Quisiera cotizar un yate.',
+    ),
   )
   async function saveContact(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -77,9 +80,10 @@ export default function Concierge() {
         ...prev,
         {
           role: 'assistant',
+          whatsappUrl: whatsapp,
           text: english
-            ? 'We received your request for a call back. No booking was made.'
-            : 'Recibimos tu solicitud de seguimiento. No se hizo ninguna reserva.',
+            ? 'We received your request. No booking was made. If you’d like to chat now, message us here.'
+            : 'Recibimos tu solicitud. No se hizo ninguna reserva. Si prefieres platicar ahora, déjanos un mensaje aquí.',
         },
       ])
     } catch {
@@ -165,6 +169,11 @@ export default function Concierge() {
         throw new Error('Respuesta inválida')
       }
 
+      const link =
+        typeof data.whatsappDraft === 'string'
+          ? getWhatsAppUrl(data.whatsappDraft)
+          : whatsapp
+      setWhatsapp(link)
       const reply =
         data.open === true
           ? await localAnswer(
@@ -176,16 +185,25 @@ export default function Concierge() {
           : data.output
       setMessages((prev) => [
         ...prev,
-        { role: 'assistant', text: reply, showFleet: data.showFleet === true },
+        {
+          role: 'assistant',
+          text:
+            data.showWhatsApp && reply.endsWith(SITE_WHATSAPP_LABEL)
+              ? reply.slice(0, -SITE_WHATSAPP_LABEL.length).trimEnd()
+              : reply,
+          whatsappUrl: data.showWhatsApp === true ? link : undefined,
+          showFleet: data.showFleet === true,
+        },
       ])
     } catch {
       setMessages((prev) => [
         ...prev,
         {
           role: 'assistant',
+          whatsappUrl: whatsapp,
           text: english
-            ? 'The connection was interrupted. Please contact us on WhatsApp for assistance.'
-            : 'Se interrumpió la conexión. Puedes contactarnos por WhatsApp para continuar.',
+            ? 'The connection was interrupted. You can message us here.'
+            : 'Se interrumpió la conexión. Déjanos un mensaje aquí.',
         },
       ])
     } finally {
@@ -279,7 +297,9 @@ export default function Concierge() {
                 {english ? 'Back to chat' : 'Volver al chat'}
               </button>
               <h3 className="text-xl">
-                {english ? 'Talk to an advisor' : 'Pedir seguimiento'}
+                {english
+                  ? 'Have an advisor contact me'
+                  : 'Quiero que me contacte un asesor'}
               </h3>
               <label className="block">
                 {english ? 'Name' : 'Nombre'}
@@ -403,6 +423,19 @@ export default function Concierge() {
                   }`}
                     >
                       {message.text}
+                      {message.whatsappUrl && (
+                        <a
+                          href={message.whatsappUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="mt-3 flex flex-wrap w-fit items-center gap-x-2 gap-y-0.5 rounded-xl bg-[#096653] px-3 py-2.5 text-[13px] text-white hover:bg-[#065044] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-teal-800"
+                        >
+                          <strong>WhatsApp ↗</strong>
+                          <span className="whitespace-nowrap tabular-nums">
+                            {SITE_WHATSAPP_LABEL}
+                          </span>
+                        </a>
+                      )}
                       {message.showFleet && index === messages.length - 1 && (
                         <a
                           href={english ? '/en#fleet' : '/#fleet'}
@@ -429,13 +462,21 @@ export default function Concierge() {
               {/* CAJA DE TEXTO */}
               <div className="bg-white p-3 border-t border-slate-100">
                 <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-3 text-xs font-medium text-teal-800">
+                  <a
+                    href={whatsapp}
+                    rel="noopener noreferrer"
+                    target="_blank"
+                    className="font-semibold"
+                  >
+                    WhatsApp ↗
+                  </a>
                   {!saved && (
                     <button
                       type="button"
                       disabled={loading}
                       onClick={() => setFollow(true)}
                     >
-                      {english ? 'Request follow-up' : 'Pedir seguimiento'}
+                      {english ? 'Contact me' : 'Que me contacten'}
                     </button>
                   )}
                   <a
@@ -444,9 +485,6 @@ export default function Concierge() {
                     target="_blank"
                   >
                     Instagram ↗
-                  </a>
-                  <a href={whatsapp} rel="noopener noreferrer" target="_blank">
-                    WhatsApp ↗
                   </a>
                 </div>
                 <form

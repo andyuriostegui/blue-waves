@@ -11,6 +11,10 @@ export function toAbsoluteUrl(pathOrUrl: string): string {
 export const SITE_NAME = 'Blue Waves Cancún'
 export const SITE_PHONE = '+5219993388888'
 export const SITE_WHATSAPP_NUMBER = SITE_PHONE.replace(/\D/g, '')
+export const SITE_WHATSAPP_LABEL = SITE_PHONE.replace(
+  /^(\+52)(1)(\d{3})(\d{3})(\d{4})$/,
+  '$1 $2 $3 $4 $5',
+)
 export const SITE_EMAIL = 'concierge@bluewaves.com'
 export const SITE_INSTAGRAM = 'https://www.instagram.com/cancunbluewaves/'
 export const SITE_FACEBOOK = 'https://www.facebook.com/bluewavescancun'

@@ -1,11 +1,12 @@
 const assert = require('node:assert/strict')
 const {readFileSync} = require('node:fs')
 const {createHmac,randomUUID} = require('node:crypto')
-const {test} = require('node:test')
+const {test,beforeEach} = require('node:test')
 const ts = require('typescript')
 const {resolve} = require('node:path')
 const api = {}
 const environment = {}
+const browser = {}
 const pending = []
 function moduleAt(file){
   const name=file.replace(/^@\//,'').replace(/^\.\//,'lib/')
@@ -15,11 +16,16 @@ function moduleAt(file){
   const src=readFileSync(resolve(__dirname,'..',name+'.ts'),'utf8')
   const compiled=ts.transpileModule(src,{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText
   const mod={exports:{}}
-  new Function('exports','module','require','process','fetch',compiled)(mod.exports,mod,moduleAt,{env:environment},(...args)=>transport(...args))
+  new Function('exports','module','require','process','fetch','window',compiled)(mod.exports,mod,moduleAt,{env:environment},(...args)=>transport(...args),browser)
   api[name]=mod.exports
   return mod.exports
 }
 let transport=()=>{throw Error('Network disabled')}
+beforeEach(()=>{
+  for (const name of Object.keys(environment)) delete environment[name]
+  pending.length=0
+  transport=()=>{throw Error('Network disabled')}
+})
 const {respond}=moduleAt('lib/bw-concierge')
 const meta=moduleAt('app/api/meta/route')
 const chat=moduleAt('app/api/concierge/route')
@@ -104,7 +110,7 @@ test('Meta accepts signed recent messages only. Duplicate delivery, echo and sta
 test('alert uses a separate number, no lead PII and no retry on uncertain send',async()=>{
   const {dispatch}=moduleAt('lib/bw-meta')
   const {SITE_WHATSAPP_NUMBER}=moduleAt('lib/site')
-  Object.assign(environment,{WA_OPT_IN:'yes',WA_TEMPLATE:'blue_waves_nuevo_cliente',WA_SENDER:SITE_WHATSAPP_NUMBER})
+  Object.assign(environment,{BW_SUPABASE_SECRET:'mock',WA_PHONE_NUMBER_ID:'12345678',WA_TOKEN:'mock',WA_OPT_IN:'yes',WA_TEMPLATE:'blue_waves_nuevo_cliente',WA_SENDER:SITE_WHATSAPP_NUMBER})
   let count=0,state='pending'
   transport=(url,options)=>{
     const body=JSON.parse(options.body)
@@ -124,4 +130,89 @@ test('alert uses a separate number, no lead PII and no retry on uncertain send',
   await dispatch('aviso')
   assert.equal(count,1)
   assert.equal(state,'review')
+})
+
+function dialogue(locale='es'){
+  let context
+  return async text=>{
+    const result = await respond(text,'TEST','web',context,locale)
+    context=result.context
+    return result
+  }
+}
+test('Mar recommends instead of looping and remembers the group and yacht across questions',async()=>{
+  const talk=dialogue()
+  await talk('Cotizar un yate')
+  await talk('20')
+  const rec=await talk('que me recomiendas?')
+  assert.match(rec.output,/Belleza.*6 horas/)
+  assert.match(rec.output,/\$41,000.*\$2,050/)
+  assert.doesNotMatch(rec.output,/Cuántas horas/)
+  assert.equal(rec.open,false)
+  const privacy=await talk('oye es privado? que hacen en el yate?')
+  assert.match(privacy.output,/solo para ustedes/)
+  assert.match(privacy.output,/Isla Mujeres/)
+  assert.equal(privacy.open,false)
+  const longer=await talk('¿Y por ocho horas?')
+  assert.match(longer.output,/51,000/)
+  assert.match((await talk('¿Cuánto es el muelle?')).output,/3,000/)
+  assert.match((await talk('¿Y qué incluye?')).output,/tapete.*24 bebidas/)
+  assert.match((await talk('¿y si llueve?')).output,/capitán/)
+  assert.match((await talk('¿hay disponibilidad?')).output,/asesor/)
+  assert.match((await talk('muchas gracias')).output,/gusto/)
+  assert.match((await talk('¿y si somos dieciocho personas por seis horas?')).output,/40,700/)
+  const reset=await talk('empezar de nuevo')
+  assert.equal(reset.context.guests,undefined)
+  assert.equal(reset.context.focus,undefined)
+})
+test('Mar chats without requiring a quote, remembers the occasion and handles safety concerns',async()=>{
+  const talk=dialogue()
+  assert.match((await talk('¿eres real?')).output,/virtual/)
+  assert.match((await talk('qué onda cómo estás')).output,/Cancún/)
+  assert.match((await talk('es mi cumple')).output,/celebrar/)
+  assert.match((await talk('algo más tranquilo')).output,/cumple tranquilo/)
+  assert.match((await talk('sí')).output,/tarde/)
+  assert.match((await talk('No sé nadar')).output,/cubierta/)
+  assert.match((await talk('somos veinte')).output,/Belleza/)
+  assert.match((await talk('¿y tú qué me recomiendas?')).output,/41,000/)
+  assert.match((await talk('¿puedo llevar mis chelas?')).output,/política/)
+  const kids=dialogue()
+  await kids('¿pueden ir niños?')
+  assert.equal((await kids('5 y 8')).context.guests,undefined)
+  const a=await kids('20 personas fiesta de cumpleaños')
+  assert.equal(a.context.occasion,'birthday')
+  assert.equal(a.context.mood,'party')
+  assert.equal(a.context.guests,20)
+})
+test('English, capacity and changing choices',async()=>{
+  const talk=dialogue('en')
+  assert.match((await talk('Is the yacht private?')).output,/all yours/)
+  assert.match((await talk('tell me more')).output,/Isla Mujeres/)
+  assert.match((await talk('Hercules for twenty guests six hours')).output,/capacity/)
+  assert.match((await talk('yes')).output,/Belleza.*6 hours/)
+  assert.match((await talk('yes')).output,/51,000/)
+  assert.match((await talk('per person?')).output,/2,550/)
+})
+test('optional device model never downloads or alters the fallback on unsafe text or errors',async()=>{
+  const {localAnswer}=moduleAt('lib/bw-local')
+  const fallback='Cuéntame más de tu plan.'
+  let created=0,closed=0,answer='Suena rico ese plan en el mar. ¿Qué canción llevarías?'
+  const call=(msg='qué me cuentas')=>localAnswer(msg,fallback,[{role:'user',text:'customer@example.com'}],false)
+  assert.equal(await call(),fallback)
+  browser.LanguageModel={availability:async()=>'downloadable',create:async()=>{
+    created++
+    return {prompt:async input=>{assert.doesNotMatch(input,/@example/);return answer},destroy:()=>closed++}
+  }}
+  assert.equal(await call(),fallback)
+  assert.equal(created,0)
+  browser.LanguageModel.availability=async()=>'available'
+  assert.equal(await call('usuario@example.org'),fallback)
+  assert.equal(await call('55 5555 5555'),fallback)
+  assert.equal(created,0)
+  assert.equal(await call(),answer)
+  for (answer of ['Reservación confirmada.','El total es $45','Aquí tienes https://example.org','Tienes una promoción gratis'])assert.equal(await call(),fallback)
+  assert.equal(closed,5)
+  browser.LanguageModel.create=async()=>{throw Error('unsupported')}
+  assert.equal(await call(),fallback)
+  delete browser.LanguageModel
 })

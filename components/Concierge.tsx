@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { localAnswer } from '@/lib/bw-local'
 import { usePathname } from 'next/navigation'
 import { getWhatsAppUrl, SITE_INSTAGRAM } from '@/lib/site'
 import {
@@ -117,11 +118,11 @@ export default function Concierge() {
     },
     {
       icon: Users,
-      text: english ? 'Yachts for groups' : 'Yates para grupos',
+      text: english ? 'Is the yacht private?' : '¿El yate es privado?',
     },
     {
       icon: Compass,
-      text: english ? 'Explore Isla Mujeres' : 'Conocer la ruta a Isla Mujeres',
+      text: english ? 'What can we do on board?' : '¿Qué se hace a bordo?',
     },
   ]
 
@@ -163,7 +164,16 @@ export default function Concierge() {
         throw new Error('Respuesta inválida')
       }
 
-      setMessages((prev) => [...prev, { role: 'assistant', text: data.output }])
+      const reply =
+        data.open === true
+          ? await localAnswer(
+              text,
+              data.output,
+              messages,
+              data.context?.language === 'en',
+            )
+          : data.output
+      setMessages((prev) => [...prev, { role: 'assistant', text: reply }])
     } catch {
       setMessages((prev) => [
         ...prev,
@@ -231,10 +241,10 @@ export default function Concierge() {
             </div>
 
             <h2
-              className="text-[36px] italic font-normal tracking-tight"
+              className="text-[29px] italic font-normal tracking-tight"
               style={{ fontFamily: 'Georgia, serif' }}
             >
-              Blue Waves
+              Mar · Blue Waves
             </h2>
 
             <p className="text-xs text-white/80 mt-1">Cancún · México</p>
@@ -338,13 +348,13 @@ export default function Concierge() {
                       className="text-[27px] text-[#0A192F] mb-2"
                       style={{ fontFamily: 'Georgia, serif' }}
                     >
-                      {english ? 'How can I help?' : '¿En qué te ayudo?'}
+                      {english ? 'Hi, I’m Mar 🌊' : '¡Hola! Soy Mar 🌊'}
                     </h3>
 
                     <p className="text-sm text-slate-500 leading-relaxed mb-5">
                       {english
-                        ? 'Let me help you find the perfect yacht for your experience in the Caribbean.'
-                        : 'Permíteme ayudarte a encontrar el yate ideal para tu próxima experiencia en el Caribe.'}
+                        ? 'What are you dreaming up for Cancún? Tell me a little about your plans, even if you’re just looking for ideas.'
+                        : '¿Qué se te antoja hacer en Cancún? Cuéntame qué tienes en mente y te doy ideas para el paseo.'}
                     </p>
 
                     <div className="space-y-2.5">

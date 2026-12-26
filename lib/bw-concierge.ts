@@ -1,4 +1,5 @@
-import { type Channel, db, idFor, writeKey } from './bw-server'
+import { type Channel, db, writeKey } from './bw-server'
+import { conversation, preferences, type Preferences } from './bw-mar'
 
 // Referencias comprobadas en diciembre de 2026. No ofrecer una reserva ni un horario.
 // En producción con credencial se respeta la respuesta de la RPC, incluso sin tarifa.
@@ -40,7 +41,7 @@ const fleet = [
   ['seafari', 'Seafari 50ft', /seafari/, 15, 15, {}],
 ] as const
 type Vessel = (typeof fleet)[number]
-type Context = {
+type Context = Preferences & {
   yacht?: string
   guests?: number
   hours?: number
@@ -52,14 +53,68 @@ const format = (p: number) =>
 const folded = (m: string) =>
   m.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
 export function parse(m: string, context: unknown, locale?: string) {
-  const prev: Context = context && typeof context === 'object' ? context : {}
-  const value = folded(m)
+  const input = folded(m)
+  const reset =
+    /\b(empezar de nuevo|reiniciar|otro viaje|start over|new trip)\b/.test(
+      input,
+    )
+  const prev: Context =
+    !reset && context && typeof context === 'object' ? context : {}
+  const nums: Record<string, string> = {
+    dos: '2',
+    tres: '3',
+    cuatro: '4',
+    cinco: '5',
+    seis: '6',
+    siete: '7',
+    ocho: '8',
+    nueve: '9',
+    diez: '10',
+    once: '11',
+    doce: '12',
+    trece: '13',
+    catorce: '14',
+    dieciseis: '16',
+    diecisiete: '17',
+    dieciocho: '18',
+    diecinueve: '19',
+    veintiuno: '21',
+    veintidos: '22',
+    veintitres: '23',
+    veinticuatro: '24',
+    veinticinco: '25',
+    quince: '15',
+    veinte: '20',
+    two: '2',
+    four: '4',
+    six: '6',
+    eight: '8',
+    twelve: '12',
+    twenty: '20',
+    three: '3',
+    five: '5',
+    seven: '7',
+    nine: '9',
+    ten: '10',
+    eleven: '11',
+    thirteen: '13',
+    fourteen: '14',
+    fifteen: '15',
+    sixteen: '16',
+    seventeen: '17',
+    eighteen: '18',
+    nineteen: '19',
+  }
+  const value = input.replace(
+    new RegExp('\\b(' + Object.keys(nums).join('|') + ')\\b', 'g'),
+    (n) => nums[n],
+  )
   const english =
-    /\b(people|guests|hours|quote|price|how much|hello|hi|yachts for|can i|please|adults|booking|available|availability)\b/.test(
+    /\b(people|guests|hours|quote|price|how much|hello|hi|yachts for|can i|please|adults|booking|available|availability|private|what|where|recommend|birthday|thank you|thanks|crew|music|family|swim|drinks|how are you)\b/.test(
       value,
     )
   const spanish =
-    /\b(personas|precio|cotizar|cuanto|horas|hola|somos|quiero|asesor|adultos)\b/.test(
+    /\b(personas|precio|cotizar|cuanto|horas|hola|somos|quiero|asesor|adultos|privado|privada|que|cumple|recomiendas|gracias|hola|nadar|somos|incluye)\b/.test(
       value,
     )
   const language: 'es' | 'en' = english
@@ -73,31 +128,43 @@ export function parse(m: string, context: unknown, locale?: string) {
     typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 999
       ? n
       : undefined
-  const bare = value.trim().match(/^\d{1,3}$/)?.[0]
+  const bare = value
+    .trim()
+    .match(
+      /^[¿? ]*(?:y\s+)?(?:mejor |por |unas? |about |make it )?(\d{1,3})\s*(?:porfa|por favor|please)?[?!. ]*$/,
+    )?.[1]
   const guestToken =
     value.match(
       /\b(\d+)\s*(?:personas?|pax|pasajeros?|guests?|people|adults?|adultos?|amigos?)\b/,
     )?.[1] ??
     value.match(
-      /\b(?:somos|para|party of|group of|for)\s+(\d+)\b(?!\s*(?:horas?|hours?|h\b|hrs?|am|pm|de\b|:|\/))/,
+      /\b(?:somos|seriamos|vamos|iremos|seremos|ahora somos|al final somos|para|party of|group of|we are|for)\s+(\d+)\b(?!\s*(?:horas?|hours?|h\b|hrs?|am|pm|de\b|:|\/))/,
     )?.[1] ??
-    (!clean(prev.guests) ? bare : undefined)
+    ((!clean(prev.guests) || Number(bare) > 8) && prev.topic !== 'kids'
+      ? bare
+      : undefined)
   const duration =
     value.match(/\b(\d+)\s*(?:horas?|hours?|h|hrs?)\b/)?.[1] ??
-    (clean(prev.guests) && !prev.hours ? bare : undefined)
+    (clean(prev.guests) && prev.topic !== 'kids' && bare && Number(bare) <= 8
+      ? bare
+      : undefined)
   const chosen = fleet.find((f) => f[2].test(value))?.[0]
   const yacht =
     chosen ??
-    (/\b(todos|otras|opciones|options|all|alternativas)\b/.test(value)
+    (/\b(otros yates|otras|opciones|options|all yachts|alternativas|mas barato|mas economico|cheaper)\b/.test(
+      value,
+    )
       ? undefined
       : fleet.find((f) => f[0] === prev.yacht)?.[0])
   const budget = value.match(
-    /(?:presupuesto(?: de)?|budget(?: of)?|hasta|under|maximo)\s*\$?\s*([\d,]+)\s*(mil|k)?/,
+    /(?:presupuesto(?: de)?|budget(?: of)?|hasta|under|maximo)\s*\$?\s*([\d,]+)\s*(mil|k)?\b(?!\s*(?:personas?|pasajeros?|horas?|pax|people|guests?|hours?)\b)/,
   )
   const cap = budget
     ? Number(budget[1].replaceAll(',', '')) * (budget[2] ? 1000 : 1)
     : prev.budget
   const result: Context = {
+    ...preferences(input, prev),
+    focus: chosen ?? fleet.find((f) => f[0] === prev.focus)?.[0],
     language,
     yacht,
     guests: guestToken === undefined ? clean(prev.guests) : clean(+guestToken),
@@ -115,7 +182,16 @@ export function parse(m: string, context: unknown, locale?: string) {
 export function requestNotes(ctx: unknown) {
   const q = parse('', ctx)
   return [
-    fleet.find((f) => f[0] === q.yacht)?.[1],
+    fleet.find((f) => f[0] === (q.yacht || q.focus))?.[1],
+    q.occasion &&
+      {
+        birthday: 'Cumpleaños',
+        anniversary: 'En pareja',
+        family: 'Familia',
+        friends: 'Amigos',
+        bachelorette: 'Despedida',
+      }[q.occasion],
+    q.mood && { relax: 'Tranquilo', party: 'Fiesta', water: 'Nadar' }[q.mood],
     q.guests && q.guests + ' pax',
     q.hours && q.hours + ' h',
     q.budget && 'Presupuesto ' + format(q.budget) + ' MXN',
@@ -177,146 +253,339 @@ async function price(v: Vessel, p: number, h: number) {
   }
 }
 
-async function workflow(
-  message: string,
-  id: string,
-  source: Channel,
-  language: string,
-) {
-  const {
-    BW_CHAT_URL: url,
-    BW_CHAT_USER: user,
-    BW_CHAT_PASSWORD: pass,
-  } = process.env
-  // The legacy webhook points at an older fleet. Enable only the verified flow.
-  if (
-    !url ||
-    !user ||
-    !pass ||
-    process.env.BW_CHAT_V4 !== '1' ||
-    !/^https:\/\/cowycode\.app\.n8n\.cloud\/webhook\/[a-z0-9_-]+$/i.test(url)
-  )
-    return
-  try {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization:
-          'Basic ' + Buffer.from(user + ':' + pass).toString('base64'),
-      },
-      body: JSON.stringify({
-        action: 'sendMessage',
-        sessionId: idFor(source + ':' + id, pass),
-        chatInput: message,
-        metadata: { source, language },
-      }),
-      redirect: 'error',
-      cache: 'no-store',
-      signal: AbortSignal.timeout(source === 'web' ? 110000 : 45000),
-    })
-    if (!res.ok) return
-    const body = await res.json(),
-      result = Array.isArray(body) ? body[0] : body
-    if (
-      typeof result?.output === 'string' &&
-      result.output.trim() &&
-      result.output.length < 4000 &&
-      !/https?:|<script|<!doctype|<html/i.test(result.output)
-    )
-      return result.output.replaceAll('**', '')
-  } catch {
-    /* El asesor puede confirmar el horario. */
-  }
-}
-
 export async function respond(
   message: string,
-  id: string,
+  _id: string,
   source: Channel,
   prev: unknown,
   locale?: string,
 ) {
-  const input = folded(message)
+  const input = folded(message).trim()
   const context = parse(message, prev, locale)
-  const { guests: p, hours: h, yacht, language, budget } = context
+
+  const { guests: p, language, budget } = context
+  const earlier = parse('', prev, locale)
   const say = (es: string, en: string) => (language === 'en' ? en : es)
-  const out = (output: string) => ({ output, context })
+  const out = (output: string, topic: string, open = false) => {
+    context.topic = topic
+    return { output, context, open: open && source === 'web' }
+  }
   const follow =
     source === 'web'
       ? say(
-          'Toca «Pedir seguimiento» para que un asesor te contacte.',
-          'Choose “Request follow-up” to speak to an advisor.',
+          'Si quieres, toca «Pedir seguimiento» y un asesor te ayuda a revisarlo.',
+          'Choose “Request follow-up” if you’d like an advisor to check it with you.',
         )
       : say(
-          'Para autorizar que Blue Waves te contacte, escribe CONTACTO, tu teléfono con código de país y tu nombre. Ejemplo: CONTACTO +52XXXXXXXXXX Ana.',
-          'To allow Blue Waves to contact you, send CONTACT followed by your international phone number and name. Example: CONTACT +1XXXXXXXXXX Alex.',
+          'Para autorizar el seguimiento, envía CONTACTO seguido de tu número con código de país y tu nombre.',
+          'To request follow-up, send CONTACT followed by your international phone number and name.',
         )
   if (
-    /\b(asesor|contacto|contact|agent|advisor|reservar|book|pagar|humano|llamame|llamen)\b/.test(
+    (/\b(asesor|contacto|contact|agent|advisor|humano|llamame|llamen|contacten)\b/.test(
       input,
-    ) ||
+    ) &&
+      !/\b(eres|are you)\b/.test(input)) ||
     /\d{7}/.test(input)
   )
-    return out(follow)
-  if (/\b(hola|hello|hi|buenas)\b/.test(input) && !p && !h && !yacht)
+    return out(follow, 'contact')
+  const reset =
+    /\b(empezar de nuevo|reiniciar|otro viaje|start over|new trip)\b/.test(
+      input,
+    )
+  if (reset)
     return out(
       say(
-        '¡Hola! ¿Para cuántas personas buscas un yate en Cancún?',
-        'Hi! How many guests are joining you in Cancún?',
+        '¡Va! Empezamos de nuevo. ¿Qué te gustaría hacer en el mar?',
+        'Fresh start! What would you like to do on the water?',
       ),
+      'hello',
     )
-  if (/\b(ruta|isla mujeres|route|itinerary)\b/.test(input) && !p && !h)
-    return out(
-      say(
-        'Salimos de Cancún hacia Isla Mujeres. Podemos incluir la bahía, Punta Norte y una parada de snorkel según las condiciones del mar. ¿Cuántos van a bordo?',
-        'Depart from Cancún for Isla Mujeres. The bay, Punta Norte and a snorkeling stop are options depending on sea conditions. How many guests are joining?',
-      ),
+  const yes =
+    /^\s*(?:si|va|claro|dale|sale|ok|simon|de acuerdo|yes|sure|si porfa|porfa|a ver|perfecto|me gusta|me late|ajam|aja)[ !.,]*$/.test(
+      input,
     )
+  const other = !!(yes && earlier.topic === 'other')
+  if (other) {
+    delete context.focus
+    delete context.yacht
+  }
+  const { yacht } = context
+  const inputData = parse(message, null, locale)
+  const recommend =
+    other ||
+    /recom[iée]\w*|recomen\w*|sugier\w*|suger\w*|aconsej\w*|recommend\w*|suggest\w*|no (?:lo )?se\b(?! nadar)|ni idea|que (?:me )?conviene|cual elegir|cual es mejor|tu (?:que|cual) (?:elegirias|escogerias|prefieres|recomendarias)|escoge|elige tu|not sure|which one/.test(
+      input,
+    ) ||
+    !!(inputData.guests && context.topic === 'recommend' && !context.hours)
+  const availability =
+    /\b(disponible|disponibles|disponibilidad|available|availability|horario|schedule|libre|hay lugar|tienen lugar|para el dia|para manana|para hoy|para el sabado|para el domingo|tomorrow|this weekend)\b/.test(
+      input,
+    )
+  const unit =
+    /\b(por persona|por cabeza|por cada uno|cada quien|cada uno|per person|per guest|each)\b/.test(
+      input,
+    )
+  const askPrice =
+    /\b(cuanto|cuesta\w*|sale en|vale|precio\w*|costo\w*|cotiz\w*|tarifa\w*|presupuesto|cuanta lana|mas barat\w*|mas economic\w*|price\w*|how much|quote|budget|cost|cheaper|opciones|alternativas|yates para grupos|yachts for groups)\b/.test(
+      input,
+    ) || unit
+  const numeric = !!(
+    inputData.hours ||
+    inputData.guests ||
+    /^[¿? ]*(?:y )?(?:\d+|seis|ocho|cuatro|six|eight)[?!. ]*$/.test(input)
+  )
   if (
     /\b(ninos|menores|children|kids)\b/.test(input) &&
-    /\d+.*\d+/.test(input)
+    /\d+\s*(adultos?|adults?).*\d+|\d+\s*(ninos?|kids?|children).*\d+\s*(adultos?|adults?)/.test(
+      input,
+    )
   ) {
     delete context.guests
     return out(
       say(
-        '¿Cuántas personas son en total, incluyendo menores?',
-        'How many guests in total, including children?',
+        '¡Qué buen plan en familia! Para recomendarte un yate con espacio para todos, ¿cuántos son en total contando a los peques?',
+        'How many guests in total, including the children?',
       ),
+      'guests',
     )
   }
-  const answer = await workflow(message, id, source, language || 'es')
-  if (answer) return out(answer)
-  if (
-    /\b(disponible|disponibles|disponibilidad|available|availability|horario|schedule|libre|fecha)\b/.test(
+  const adviceOnly =
+    recommend &&
+    !askPrice &&
+    !numeric &&
+    /\b(nadar|snork\w*|llevar|hacer|ruta|swim|pack|wear|itinerary)\b/.test(
+      input,
+    )
+  const info = conversation(input, context, askPrice, recommend && !adviceOnly)
+  const extraOnly =
+    info.topic &&
+    /\b(comida|jet ?ski|moto|tobogan|catering|bebidas|dj|decoracion|pastel|food|drinks|extras)\b/.test(
       input,
     ) &&
-    !/\b(precio|cotizar|price|quote|cuanto|cost|sin fecha)\b/.test(input)
-  ) {
+    !numeric
+  if (info.topic === 'book') return out(info.text + ' ' + follow, 'book')
+  if (availability && !askPrice && !recommend)
     return out(
-      say(
-        'Un asesor puede consultar el calendario y confirmar la fecha y hora de salida.',
-        'An advisor can check the calendar and confirm your preferred date and departure time.',
-      ) +
+      (info.text ? info.text + '\n\n' : '') +
+        say(
+          'La fecha y la hora las confirma un asesor con la tripulación. Por aquí sí puedo orientarte con el paseo y el precio.',
+          'An advisor can confirm the date and time with the crew. I can help with the trip and pricing.',
+        ) +
         ' ' +
         follow,
+      'availability',
+    )
+  if (
+    info.text &&
+    ((!askPrice && !recommend) ||
+      adviceOnly ||
+      extraOnly ||
+      info.topic === 'deck')
+  ) {
+    return out(
+      info.text,
+      info.topic,
+      ['chat', 'hello', 'thanks'].includes(info.topic),
     )
   }
-  if (!p)
+  if (
+    earlier.topic === 'kids' &&
+    /^\d{1,2}(?: y \d{1,2})?(?: anos)?$/.test(input.trim())
+  )
     return out(
       say(
-        '¿Cuántas personas van a bordo?',
-        'How many people will be on board?',
+        'Gracias, con esas edades conviene revisar los chalecos antes de salir. Un paseo con pocas paradas y tiempo para descansar puede ser buena opción.',
+        'Thanks! The crew should check vest sizes before departure. I’d keep the pace relaxed with just a few stops.',
       ),
+      'plan',
     )
-  if (!h)
+  if (earlier.topic === 'comfort' && /agua|movimiento|motion|swim/.test(input))
     return out(
       say(
-        '¿Cuántas horas quieren navegar? Pueden ser 4, 6 u 8 horas, según el yate.',
-        'How many hours would you like? Options include 4, 6 or 8 hours depending on the yacht.',
+        'Podemos pensar en un plan para disfrutar desde cubierta, sin tener que nadar. Coméntaselo al capitán antes de salir para revisar el recorrido.',
+        'You can enjoy the day on deck without swimming. Let the captain know before leaving so you can discuss the route.',
       ),
+      'deck',
     )
-  const options = fleet.filter((f) => !yacht || f[0] === yacht)
+  const followQuote = !!(
+    yes &&
+    ['compare', 'quote', 'hours', 'recommend'].includes(context.topic || '')
+  )
+  const focus = fleet.find((f) => f[0] === (yacht || context.focus))
+  const named = !!inputData.yacht
+  if (
+    focus &&
+    /\b(cupo|capacidad|caben|capacity|how many)\b/.test(input) &&
+    !askPrice &&
+    !recommend
+  )
+    return out(
+      say(
+        'La tarifa base del ' +
+          focus[1] +
+          ' cubre hasta ' +
+          focus[3] +
+          ' personas.' +
+          (focus[3] < focus[4]
+            ? ' Con cargo adicional y previa confirmación se puede revisar un máximo de ' +
+              focus[4] +
+              '.'
+            : ''),
+        'The base rate for ' +
+          focus[1] +
+          ' covers up to ' +
+          focus[3] +
+          ' guests.' +
+          (focus[3] < focus[4]
+            ? ' With an extra fee and confirmation the limit is ' +
+              focus[4] +
+              '.'
+            : ''),
+      ),
+      'boat',
+    )
+  const booking = !!(recommend || askPrice || numeric || named || followQuote)
+  if (!booking) {
+    if (/\b(muelle|dock fee)\b/.test(input)) {
+      if (p && focus)
+        return out(
+          say(
+            'Para ' +
+              p +
+              ' personas en el ' +
+              focus[1] +
+              ', el muelle va dentro del total que te cotizo.',
+            'For ' +
+              p +
+              ' aboard ' +
+              focus[1] +
+              ', the dock fee is included in my quote.',
+          ),
+          'dock',
+        )
+      return out(
+        say(
+          'El cargo por muelle depende del yate y del tamaño de tu grupo. Lo incluyo en el total de la cotización.',
+          'The dock fee depends on the yacht and group size. I include it in the total.',
+        ),
+        'dock',
+      )
+    }
+    if (yes && earlier.topic === 'occasion')
+      return out(
+        say(
+          '¡Qué buena idea! Te puedo ayudar a pensar en el recorrido o revisar el costo para su grupo. ¿Qué te serviría más?',
+          'Lovely! Would you like to plan the route first or talk through prices?',
+        ),
+        'plan',
+        true,
+      )
+    if (/^(no|nop|nel|nope|no gracias)\b/.test(input))
+      return out(
+        say(
+          'Claro, sin problema 😊 Aquí estoy si te surge otra duda.',
+          'Of course 😊 I’m here if anything comes up.',
+        ),
+        'thanks',
+      )
+    if (earlier.topic === 'fallback' || earlier.topic === 'unknown')
+      return out(
+        say(
+          'Ese detalle sí prefiero dejarlo en manos del equipo para darte información correcta.',
+          'I’d like our team to check that detail for you.',
+        ) +
+          ' ' +
+          follow,
+        'unknown',
+      )
+    return out(
+      say(
+        'Cuéntame un poquito más 😊 ¿Es algo que te gustaría hacer durante el paseo o una duda sobre el yate?',
+        'Tell me a bit more 😊 Are you thinking of an activity or wondering about the boat itself?',
+      ),
+      'fallback',
+      true,
+    )
+  }
+  const prefix = info.text ? info.text + '\n\n' : ''
+  if (!p) {
+    if (recommend)
+      return out(
+        prefix +
+          say(
+            'Yo empezaría con 6 horas. Da tiempo de navegar hacia Isla Mujeres, nadar y descansar un rato sin ir corriendo. ¿Cuántas personas irían para recomendarte un yate?',
+            'I’d start with 6 hours for a sail toward Isla Mujeres, a swim and time to relax. How many guests are joining?',
+          ),
+        'recommend',
+      )
+    return out(
+      prefix +
+        say(
+          '¡Claro! ¿Para cuántas personas estás pensando el paseo?',
+          'Of course! How many people would be coming?',
+        ),
+      'guests',
+    )
+  }
+  if (yacht && focus && p > focus[4])
+    return out(
+      say(
+        'El ' +
+          focus[1] +
+          ' tiene cupo máximo de ' +
+          focus[4] +
+          ' personas. Para ' +
+          p +
+          ' prefiero buscar otra opción donde vayan juntos. ¿Te muestro alternativas?',
+        focus[1] +
+          ' has a maximum capacity of ' +
+          focus[4] +
+          '. Would you like alternatives for ' +
+          p +
+          '?',
+      ),
+      'other',
+    )
+  if (!context.hours && !recommend && !followQuote) {
+    const large = p >= 16 && p <= 20
+    if (large && !yacht) context.focus = 'belleza'
+    const msg =
+      large && !yacht
+        ? say(
+            'Para ' +
+              p +
+              ', el Belleza 65 ft tiene una ventaja. Todo el grupo entra en la tarifa base. ¿Tienen pensada la duración o quieren que les recomiende cuántas horas tomar?',
+            'For ' +
+              p +
+              ', Belleza 65 ft covers everyone in the base rate. Do you know how many hours you want, or would you like a suggestion?',
+          )
+        : say(
+            '¡Va, para ' +
+              p +
+              '! ¿Cuántas horas les gustaría navegar? Si aún no lo tienen claro, te puedo recomendar un plan.',
+            'Great, a group of ' +
+              p +
+              '! How many hours would you like to sail? I can suggest a plan if you’re unsure.',
+          )
+    return out(prefix + msg, 'hours')
+  }
+  if (yes && earlier.topic === 'compare')
+    context.hours = earlier.hours === 6 ? 8 : 6
+  const h = context.hours || 6
+  context.hours = h
+  const comparing =
+    /\b(otras|otros|opciones|alternativas|cheaper|mas barat\w*|mas economic\w*|all yachts|todos)\b/.test(
+      input,
+    )
+  const only =
+    yacht ??
+    (!comparing &&
+    earlier.guests === p &&
+    !recommend &&
+    earlier.topic !== 'hours'
+      ? context.focus
+      : undefined)
+  const options = fleet.filter((f) => !only || f[0] === only)
   const settled = await Promise.allSettled(options.map((v) => price(v, p, h)))
   const quotes = settled
     .flatMap((r) => (r.status === 'fulfilled' && r.value ? [r.value] : []))
@@ -324,20 +593,34 @@ export async function respond(
   const valid = quotes.filter((x) => !budget || x.total <= budget)
   if (!valid.length) {
     const msg = options.every((v) => p > v[4])
-      ? say('El grupo supera el cupo.', 'The group exceeds capacity.')
+      ? say(
+          'Para ' +
+            p +
+            ' personas el grupo supera el cupo de las opciones que puedo cotizar aquí. El equipo puede buscar una alternativa para que viajen juntos.',
+          'Your party exceeds the capacity of the options I can quote. Our team can check alternatives.',
+        )
       : quotes.length
         ? say(
-            'Las opciones cotizadas superan el presupuesto.',
-            'The quoted options exceed your budget.',
+            'Las opciones para ese horario superan el presupuesto. Podemos revisar una salida más corta.',
+            'These options exceed your budget. A shorter trip may help.',
           )
         : say(
-            'Hace falta confirmar la tarifa de esta salida.',
-            'This quote needs to be checked.',
+            'Para esa salida prefiero confirmar la tarifa con el equipo antes de darte un precio.',
+            'I’d like the team to check this quote before giving you a price.',
           )
-    return out(msg + ' ' + follow)
+    return out(msg + ' ' + follow, 'unknown')
   }
+  const top = valid[0]
+  const single = recommend || unit || valid.length === 1 || followQuote
+  context.focus = single ? top.code : undefined
+  const total = format(top.total) + ' MXN'
+  const split = format(top.total / p)
+  const footer = say(
+    'El horario queda por confirmar.',
+    'Availability needs confirmation.',
+  )
   const detail = valid
-    .slice(0, 3)
+    .slice(0, single ? 1 : 3)
     .map(
       (v) =>
         v.title +
@@ -346,7 +629,7 @@ export async function respond(
         ' MXN\n' +
         say('Renta ', 'Charter ') +
         format(v.rent) +
-        say(' + muelle ', ' + dock fee ') +
+        say(' + muelle ', ' + dock ') +
         format(v.dock) +
         (v.extras ? ' + extras ' + format(v.extras) : '') +
         (v.approval
@@ -357,20 +640,167 @@ export async function respond(
           : ''),
     )
     .join('\n\n')
-  const status = say(
-    'Tarifas orientativas. Horario pendiente de confirmación.',
-    'Estimated prices. Availability needs confirmation.',
+  if (
+    /\b(cuanto (?:es |cuesta |vale )?(?:el |del |de )?muelle|dock fee only)\b/.test(
+      input,
+    )
+  )
+    return out(
+      say(
+        'En el ' +
+          top.title +
+          ' el muelle para ' +
+          p +
+          ' suma ' +
+          format(top.dock) +
+          ' MXN. Ya va incluido en los ' +
+          total +
+          '.',
+        'On ' +
+          top.title +
+          ' the dock fee for ' +
+          p +
+          ' comes to ' +
+          format(top.dock) +
+          ' MXN. It’s included in the ' +
+          total +
+          ' total.',
+      ),
+      'dock',
+    )
+  if (unit)
+    return out(
+      say(
+        'En el ' +
+          top.title +
+          ' les tocaría aproximadamente ' +
+          split +
+          ' MXN por persona si dividen los ' +
+          total +
+          ' entre ' +
+          p +
+          '. Ya conté el muelle.',
+        'Split ' +
+          p +
+          ' ways, ' +
+          top.title +
+          ' works out to about ' +
+          split +
+          ' MXN each, including the dock fee. Total ' +
+          total +
+          '.',
+      ) +
+        ' ' +
+        footer,
+      'split',
+    )
+  if (recommend || (followQuote && earlier.topic === 'hours')) {
+    const base =
+      top.extras === 0
+        ? say(
+            'Los ' + p + ' entran en la tarifa base.',
+            'The base rate covers all ' + p + ' guests.',
+          )
+        : say(
+            'Ya incluí los cargos por pasajeros adicionales.',
+            'I included the extra guest fees.',
+          )
+    const reason =
+      context.mood === 'relax'
+        ? say(
+            'Yo dejaría pocas paradas y tiempo para platicar en cubierta mientras regresan.',
+            'I’d keep stops to a minimum and leave time to relax on deck on the way back.',
+          )
+        : context.occasion === 'birthday'
+          ? say(
+              'Para el cumple, aprovecharía una parada para nadar y luego reuniría a todos para las fotos.',
+              'For the birthday, I’d plan a swim stop and get everyone together for photos.',
+            )
+          : h === 6
+            ? say(
+                'Da tiempo de ir hacia Isla Mujeres, nadar y relajarse en cubierta sin prisas.',
+                'That gives you time to cruise toward Isla Mujeres, swim and relax on deck.',
+              )
+            : h === 8
+              ? say(
+                  'Les deja más tiempo para parar, comer y disfrutar del agua.',
+                  'That gives you more time for stops, lunch and swimming.',
+                )
+              : say(
+                  'Es una buena opción para disfrutar de la bahía.',
+                  'It’s a nice way to enjoy the bay.',
+                )
+    const offer = h === 6 ? 8 : 6
+    const next = say(
+      '¿Quieres que lo compare con ' + offer + ' horas?',
+      'Want to compare it with ' + offer + ' hours?',
+    )
+    return out(
+      prefix +
+        say(
+          'Para ' +
+            p +
+            ' personas yo elegiría el ' +
+            top.title +
+            ' por ' +
+            h +
+            ' horas. ',
+          'For ' +
+            p +
+            ' guests I’d pick ' +
+            top.title +
+            ' for ' +
+            h +
+            ' hours. ',
+        ) +
+        reason +
+        '\n\n' +
+        base +
+        ' ' +
+        say(
+          'Con el muelle serían ' +
+            total +
+            ' en total, unos ' +
+            split +
+            ' por persona.',
+          'With the dock fee it comes to ' +
+            total +
+            ', around ' +
+            split +
+            ' per person.',
+        ) +
+        ' ' +
+        footer +
+        (top.approval
+          ? say(
+              ' El cupo adicional también.',
+              ' Extra capacity also needs approval.',
+            )
+          : '') +
+        '\n\n' +
+        next,
+      'compare',
+    )
+  }
+  const intro = say(
+    'Para ' +
+      p +
+      ' personas por ' +
+      h +
+      ' horas' +
+      (valid.length > 1
+        ? ' te sugiero estas opciones.'
+        : ' ya incluí el muelle.'),
+    'For ' + p + ' guests and ' + h + ' hours, including the dock fee.',
   )
   return out(
-    p +
-      say(' personas · ', ' guests · ') +
-      h +
-      say(' h', ' h') +
+    prefix +
+      intro +
       '\n\n' +
       detail +
       '\n\n' +
-      status +
-      ' ' +
-      follow,
+      footer +
+      (availability ? ' ' + follow : ''),
+    'priced',
   )
 }

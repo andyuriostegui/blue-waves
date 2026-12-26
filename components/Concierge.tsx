@@ -18,6 +18,7 @@ import {
 type Message = {
   role: 'user' | 'assistant'
   text: string
+  showFleet?: boolean
 }
 
 export default function Concierge() {
@@ -173,7 +174,10 @@ export default function Concierge() {
               data.context?.language === 'en',
             )
           : data.output
-      setMessages((prev) => [...prev, { role: 'assistant', text: reply }])
+      setMessages((prev) => [
+        ...prev,
+        { role: 'assistant', text: reply, showFleet: data.showFleet === true },
+      ])
     } catch {
       setMessages((prev) => [
         ...prev,
@@ -399,6 +403,17 @@ export default function Concierge() {
                   }`}
                     >
                       {message.text}
+                      {message.showFleet && index === messages.length - 1 && (
+                        <a
+                          href={english ? '/en#fleet' : '/#fleet'}
+                          onClick={() => setOpen(false)}
+                          className="mt-3 block w-fit font-medium text-teal-800 hover:underline"
+                        >
+                          {english
+                            ? 'View fleet photos →'
+                            : 'Ver fotos de la flota →'}
+                        </a>
+                      )}
                     </div>
                   </div>
                 ))}

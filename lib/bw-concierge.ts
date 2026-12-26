@@ -1,3 +1,4 @@
+import { fleetIntent, ordinal } from './bw-fleet-intent'
 import { type Channel, db, writeKey } from './bw-server'
 import { conversation, preferences, type Preferences } from './bw-mar'
 
@@ -42,12 +43,24 @@ const fleet = [
 ] as const
 type Vessel = (typeof fleet)[number]
 type Context = Preferences & {
+  listed?: string[]
+  seen?: string[]
   yacht?: string
   guests?: number
   hours?: number
   budget?: number
   language?: 'es' | 'en'
 }
+const codes = (values: unknown): string[] =>
+  Array.isArray(values)
+    ? [
+        ...new Set(
+          values
+            .slice(0, fleet.length)
+            .filter((x) => fleet.some((v) => v[0] === x)),
+        ),
+      ]
+    : []
 const format = (p: number) =>
   '$' + p.toLocaleString('en-US', { maximumFractionDigits: 2 })
 const folded = (m: string) =>
@@ -110,11 +123,11 @@ export function parse(m: string, context: unknown, locale?: string) {
     (n) => nums[n],
   )
   const english =
-    /\b(people|guests|hours|quote|price|how much|hello|hi|yachts for|can i|please|adults|booking|available|availability|private|what|where|recommend|birthday|thank you|thanks|crew|music|family|swim|drinks|how are you)\b/.test(
+    /\b(boats|yachts|what else|another one|other options|people|guests|hours|quote|price|how much|hello|hi|yachts for|can i|please|adults|booking|available|availability|private|what|where|recommend|birthday|thank you|thanks|crew|music|family|swim|drinks|how are you)\b/.test(
       value,
     )
   const spanish =
-    /\b(personas|precio|cotizar|cuanto|horas|hola|somos|quiero|asesor|adultos|privado|privada|que|cumple|recomiendas|gracias|hola|nadar|somos|incluye)\b/.test(
+    /\b(embarcaciones|barcos|yates|flota|personas|precio|cotizar|cuanto|horas|hola|somos|quiero|asesor|adultos|privado|privada|que|cumple|recomiendas|gracias|hola|nadar|somos|incluye)\b/.test(
       value,
     )
   const language: 'es' | 'en' = english
@@ -148,7 +161,9 @@ export function parse(m: string, context: unknown, locale?: string) {
     (clean(prev.guests) && prev.topic !== 'kids' && bare && Number(bare) <= 8
       ? bare
       : undefined)
-  const chosen = fleet.find((f) => f[2].test(value))?.[0]
+  const listed = codes(prev.listed)
+  const chosen =
+    fleet.find((f) => f[2].test(value))?.[0] ?? ordinal(value, listed)
   const yacht =
     chosen ??
     (/\b(otros yates|otras|opciones|options|all yachts|alternativas|mas barato|mas economico|cheaper)\b/.test(
@@ -164,6 +179,8 @@ export function parse(m: string, context: unknown, locale?: string) {
     : prev.budget
   const result: Context = {
     ...preferences(input, prev),
+    listed,
+    seen: codes(prev.seen),
     focus: chosen ?? fleet.find((f) => f[0] === prev.focus)?.[0],
     language,
     yacht,
@@ -268,7 +285,21 @@ export async function respond(
   const say = (es: string, en: string) => (language === 'en' ? en : es)
   const out = (output: string, topic: string, open = false) => {
     context.topic = topic
-    return { output, context, open: open && source === 'web' }
+    return {
+      output,
+      context,
+      open: open && source === 'web',
+      showFleet:
+        source === 'web' &&
+        [
+          'fleet',
+          'repeatfleet',
+          'unpriced',
+          'sixhours',
+          'fleetinfo',
+          'priced',
+        ].includes(topic),
+    }
   }
   const follow =
     source === 'web'
@@ -304,13 +335,64 @@ export async function respond(
     /^\s*(?:si|va|claro|dale|sale|ok|simon|de acuerdo|yes|sure|si porfa|porfa|a ver|perfecto|me gusta|me late|ajam|aja)[ !.,]*$/.test(
       input,
     )
+  const intent = fleetIntent(
+    input,
+    !!(
+      earlier.yacht ||
+      earlier.focus ||
+      earlier.listed?.length ||
+      [
+        'other',
+        'unknown',
+        'priced',
+        'hours',
+        'fleet',
+        'compare',
+        'unpriced',
+      ].includes(earlier.topic || '')
+    ),
+  )
+  const inputData = parse(message, null, locale)
+  const picked = ordinal(input, earlier.listed ?? [])
+  const acceptSix = !!(
+    yes &&
+    p &&
+    ['sixhours', 'fleet'].includes(earlier.topic || '')
+  )
+  if (acceptSix) context.hours = 6
   const other = !!(yes && earlier.topic === 'other')
-  if (other) {
+  const more = intent.another || (yes && earlier.topic === 'unpriced')
+  const browse =
+    more ||
+    acceptSix ||
+    (yes && earlier.topic === 'repeatfleet') ||
+    (!inputData.yacht && !picked && intent.browse)
+  const continuing = earlier.guests === p && earlier.hours === context.hours
+  const exclude =
+    more && continuing
+      ? new Set([...(earlier.seen ?? []), earlier.yacht, earlier.focus])
+      : new Set<string | undefined>()
+  const remember = (list: string[]) => {
+    const selecting =
+      continuing &&
+      list.length === 1 &&
+      earlier.listed?.includes(list[0]) &&
+      !browse
+    context.listed = selecting ? earlier.listed : list
+    context.seen = fleet
+      .filter(
+        (v) =>
+          exclude.has(v[0]) ||
+          list.includes(v[0]) ||
+          (selecting && earlier.seen?.includes(v[0])),
+      )
+      .map((v) => v[0])
+  }
+  if (other || browse) {
     delete context.focus
     delete context.yacht
   }
   const { yacht } = context
-  const inputData = parse(message, null, locale)
   const recommend =
     other ||
     /recom[iée]\w*|recomen\w*|sugier\w*|suger\w*|aconsej\w*|recommend\w*|suggest\w*|no (?:lo )?se\b(?! nadar)|ni idea|que (?:me )?conviene|cual elegir|cual es mejor|tu (?:que|cual) (?:elegirias|escogerias|prefieres|recomendarias)|escoge|elige tu|not sure|which one/.test(
@@ -364,7 +446,87 @@ export async function respond(
     ) &&
     !numeric
   if (info.topic === 'book') return out(info.text + ' ' + follow, 'book')
-  if (availability && !askPrice && !recommend)
+  const offerList =
+    acceptSix && earlier.listed?.length ? earlier.listed : undefined
+  const eligible = fleet.filter((v) => (!p || p <= v[4]) && !exclude.has(v[0]))
+  const listBoats = (boats: readonly Vessel[]) => {
+    const page = boats.slice(0, 3)
+    remember(page.map((v) => v[0]))
+    context.focus = page.length === 1 ? page[0][0] : undefined
+    return page
+      .map(
+        (v) =>
+          v[1] +
+          say(
+            ' · hasta ' + v[3] + ' personas en tarifa base',
+            ' · up to ' + v[3] + ' guests at the base rate',
+          ) +
+          (v[3] !== v[4]
+            ? say(
+                ', hasta ' + v[4] + ' con cargo extra y confirmación',
+                ', up to ' + v[4] + ' with approval and extra fees',
+              )
+            : ''),
+      )
+      .join('\n')
+  }
+  const pending = say(
+    'La disponibilidad se confirma aparte.',
+    'Availability needs confirmation.',
+  )
+  if (browse && !eligible.length) {
+    if (p && p > Math.max(...fleet.map((v) => v[4])))
+      return out(
+        say(
+          'Para ' +
+            p +
+            ' personas necesitaríamos revisar una embarcación más grande o dividir al grupo en dos yates.',
+          'For ' +
+            p +
+            ' guests we’d need to check a larger vessel or split the group across two yachts.',
+        ) +
+          ' ' +
+          follow,
+        'capacity',
+      )
+    return out(
+      say(
+        'Ya vimos las opciones que tengo para ese grupo. ¿Quieres que te muestre la lista completa otra vez?',
+        'We’ve gone through the options I have for this group. Want to see the full list again?',
+      ),
+      'repeatfleet',
+    )
+  }
+  if (browse && (!p || !context.hours) && !acceptSix) {
+    const intro = p
+      ? say(
+          'Para ' + p + ' personas, yo miraría estos yates.',
+          'For ' + p + ' guests, I’d look at these yachts.',
+        )
+      : say(
+          '¡Claro! Te enseño algunas opciones para empezar.',
+          'Sure! Here are a few boats to start with.',
+        )
+    const ask = p
+      ? say(
+          '¿Te cotizo 6 horas con el muelle incluido?',
+          'Want a 6-hour quote including the dock fee?',
+        )
+      : say(
+          '¿Cuántos van? Así te puedo recomendar uno donde vayan cómodos.',
+          'How many people are coming? I’ll help find a comfortable fit.',
+        )
+    return out(
+      intro +
+        '\n\n' +
+        listBoats(eligible) +
+        '\n\n' +
+        (availability ? pending + ' ' : '') +
+        ask,
+      'fleet',
+    )
+  }
+  if (availability && !askPrice && !recommend && !browse)
     return out(
       (info.text ? info.text + '\n\n' : '') +
         say(
@@ -376,6 +538,7 @@ export async function respond(
       'availability',
     )
   if (
+    !browse &&
     info.text &&
     ((!askPrice && !recommend) ||
       adviceOnly ||
@@ -412,7 +575,7 @@ export async function respond(
     ['compare', 'quote', 'hours', 'recommend'].includes(context.topic || '')
   )
   const focus = fleet.find((f) => f[0] === (yacht || context.focus))
-  const named = !!inputData.yacht
+  const named = !!(inputData.yacht || picked)
   if (
     focus &&
     /\b(cupo|capacidad|caben|capacity|how many)\b/.test(input) &&
@@ -444,7 +607,14 @@ export async function respond(
       ),
       'boat',
     )
-  const booking = !!(recommend || askPrice || numeric || named || followQuote)
+  const booking = !!(
+    browse ||
+    recommend ||
+    askPrice ||
+    numeric ||
+    named ||
+    followQuote
+  )
   if (!booking) {
     if (/\b(muelle|dock fee)\b/.test(input)) {
       if (p && focus)
@@ -507,8 +677,20 @@ export async function respond(
       true,
     )
   }
-  const prefix = info.text ? info.text + '\n\n' : ''
+  const prefix = !browse && info.text ? info.text + '\n\n' : ''
   if (!p) {
+    if (picked && focus)
+      return out(
+        say(
+          '¡Va, el ' +
+            focus[1] +
+            '! ¿Cuántas personas irían para calcular el precio con muelle?',
+          'Great, ' +
+            focus[1] +
+            '! How many guests should I include in the quote?',
+        ),
+        'guests',
+      )
     if (recommend)
       return out(
         prefix +
@@ -574,6 +756,7 @@ export async function respond(
   const h = context.hours || 6
   context.hours = h
   const comparing =
+    browse ||
     /\b(otras|otros|opciones|alternativas|cheaper|mas barat\w*|mas economic\w*|all yachts|todos)\b/.test(
       input,
     )
@@ -585,13 +768,71 @@ export async function respond(
     earlier.topic !== 'hours'
       ? context.focus
       : undefined)
-  const options = fleet.filter((f) => !only || f[0] === only)
+  const options = fleet.filter(
+    (f) =>
+      (!only || f[0] === only) &&
+      !exclude.has(f[0]) &&
+      (!offerList || offerList.includes(f[0])),
+  )
   const settled = await Promise.allSettled(options.map((v) => price(v, p, h)))
   const quotes = settled
     .flatMap((r) => (r.status === 'fulfilled' && r.value ? [r.value] : []))
     .sort((a, b) => a.total - b.total)
   const valid = quotes.filter((x) => !budget || x.total <= budget)
   if (!valid.length) {
+    if (!quotes.length && browse && eligible.length) {
+      const six = h !== 6 && eligible.slice(0, 3).some((v) => 6 in v[5])
+      const note = six
+        ? say(
+            '¿Quieres que revise el precio por 6 horas?',
+            'Would you like me to check the 6-hour price?',
+          )
+        : say(
+            'Si me dices cuál te gustó, te cuento qué incluye.',
+            'Tell me which one you like and I can explain what’s included.',
+          )
+      return out(
+        say(
+          'Para ' +
+            p +
+            ' personas hay estas opciones por cupo. Aún falta confirmar la tarifa de ' +
+            h +
+            ' horas.',
+          'These boats fit ' +
+            p +
+            ' guests. The ' +
+            h +
+            '-hour rate needs checking.',
+        ) +
+          '\n\n' +
+          listBoats(eligible) +
+          '\n\n' +
+          note,
+        six ? 'sixhours' : 'fleetinfo',
+      )
+    }
+    if (!quotes.length && only && focus && p <= focus[4]) {
+      remember([only])
+      return out(
+        say(
+          'Para el ' +
+            focus[1] +
+            ' necesito confirmar la tarifa de ' +
+            h +
+            ' horas. ¿Te muestro otros yates para ' +
+            p +
+            ' personas con el muelle incluido?',
+          'I need to check the ' +
+            h +
+            '-hour rate for ' +
+            focus[1] +
+            '. Would you like other yachts for ' +
+            p +
+            ' guests, including dock fees?',
+        ),
+        'unpriced',
+      )
+    }
     const msg = options.every((v) => p > v[4])
       ? say(
           'Para ' +
@@ -613,6 +854,7 @@ export async function respond(
   const top = valid[0]
   const single = recommend || unit || valid.length === 1 || followQuote
   context.focus = single ? top.code : undefined
+  remember(valid.slice(0, single ? 1 : 3).map((v) => v.code))
   const total = format(top.total) + ' MXN'
   const split = format(top.total / p)
   const footer = say(
@@ -782,17 +1024,36 @@ export async function respond(
       'compare',
     )
   }
-  const intro = say(
-    'Para ' +
-      p +
-      ' personas por ' +
-      h +
-      ' horas' +
-      (valid.length > 1
-        ? ' te sugiero estas opciones.'
-        : ' ya incluí el muelle.'),
-    'For ' + p + ' guests and ' + h + ' hours, including the dock fee.',
-  )
+  const intro = more
+    ? say(
+        'Para ' +
+          p +
+          ' personas por ' +
+          h +
+          ' horas, ' +
+          (valid.length === 1
+            ? 'también tienes esta opción.'
+            : 'mira estas otras opciones.'),
+        'For ' +
+          p +
+          ' guests and ' +
+          h +
+          ' hours, here ' +
+          (valid.length === 1
+            ? 'is another option.'
+            : 'are some alternatives.'),
+      )
+    : say(
+        'Para ' +
+          p +
+          ' personas por ' +
+          h +
+          ' horas' +
+          (valid.length > 1
+            ? ' te sugiero estas opciones.'
+            : ' ya incluí el muelle.'),
+        'For ' + p + ' guests and ' + h + ' hours, including the dock fee.',
+      )
   return out(
     prefix +
       intro +

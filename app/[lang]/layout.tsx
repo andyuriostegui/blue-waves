@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation'
 import { LocaleProvider } from '@/components/LocaleProvider'
+import Concierge from '@/components/Concierge'
 import { getDictionary, hasLocale, LOCALES } from '@/lib/i18n'
 
 export function generateStaticParams() {
@@ -21,6 +22,7 @@ export default async function LocaleLayout({
   return (
     <LocaleProvider locale={lang} dict={dict}>
       {children}
+      <Concierge />
     </LocaleProvider>
   )
 }

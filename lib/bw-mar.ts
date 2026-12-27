@@ -1,4 +1,5 @@
 import { onboard } from './bw-onboard'
+import type { privacyReply } from './bw-privacy'
 
 export type Preferences = {
   occasion?: 'birthday' | 'anniversary' | 'friends' | 'family' | 'bachelorette'
@@ -59,6 +60,7 @@ export function conversation(
   ctx: Brief,
   quote: boolean,
   recommend: boolean,
+  privacy: ReturnType<typeof privacyReply>,
 ) {
   const en = ctx.language === 'en'
   const say = (es: string, english: string) => (en ? english : es)
@@ -80,14 +82,14 @@ export function conversation(
       short,
     )
   const repeated = ctx.topic
-  const isPrivate = matches(
-    /\b(privad[oa]s?|privacidad|compartid[oa]|compartimos|comparte|solo (?:vamos |somos )?nosotr[oa]s|nosotros solos|mas gente|otra gente|desconocidos|otras personas|mas personas a bordo|private|share[ds]?|just us|strangers|other people)\b/,
-  )
+  const isPrivate = !!privacy
   const more = matches(
     /\b(cuentame(?: mas)?|dime mas|que mas|platica(?:me)?|tell me more|go on|elaborate)\b/,
   )
   const activities =
-    !matches(/\b(que pasa si|what happens if)\b/) &&
+    !matches(
+      /\b(que pasa si|what happens if|lo que pasa|what happens on .+ stays)\b/,
+    ) &&
     matches(
       /\b(que (?:se |podemos |puedo |vamos a |pueden |suelen |podriamos )?(?:hay para |se puede )?(?:hacer|hace|hacen|hacemos|pasa|pasaria|ofrecen|se hace)|como (?:es|funciona|seria) (?:el |la |un )?(?:viaje|paseo|experiencia|dia|tour|recorrido)|actividades|me aburro|que hay a bordo|que hay (?:en|dentro de) (?:el |un )?yate|como es ir en yate|como esta el paseo|what (?:(?:do|can) (?:i|we|you) do|happens)|things to do|activities|on board for fun)\b/,
     )
@@ -97,32 +99,21 @@ export function conversation(
   const includes = matches(
     /\b(incluy\w*|incluid[oa]s?|viene con|que trae|que tiene|inclu[iy]\w*|included|includes|come with)\b/,
   )
-  const onboardTopics = onboard(s, boat, repeated, add)
+  const onboardTopics = onboard(
+    s,
+    boat,
+    repeated,
+    add,
+    privacy?.[0] === 'recording',
+  )
   const food = matches(
     /\b(comida|comer|botanas?|alimentos?|hielera|tacos?|pizza|sandwich\w*|fruta|cenar|desayun\w*|hambre|snacks?|eat|food|catering|lunch|dinner|hungry)\b/,
   )
   const departure = matches(
     /\b(de donde|desde donde|punto de (?:salida|encuentro)|donde (?:salen|salimos|abordamos|se aborda|esta[n]? ubicados)|marina|ubicacion|direccion|donde queda|como llego|depart|departure|where (?:are you|do we meet))\b/,
   )
-  if (
-    isPrivate &&
-    matches(
-      /\b(compartid[oa]|se comparte|compartimos|mas gente|otra gente|otras personas|desconocidos|strangers|other people|share[ds]?)\b/,
-    )
-  )
-    add(
-      'private',
-      'El paseo es privado. Van tu grupo, el capitán y la tripulación. No suben otros turistas.',
-      'It’s a private trip. Just your group, the captain and the crew. No other guests join you.',
-    )
-  else if (isPrivate)
-    add(
-      'private',
-      repeated === 'private'
-        ? 'Así es, van ustedes con el capitán y la tripulación. No se suman pasajeros de otros grupos.'
-        : 'Sí, el yate es solo para ustedes 😊 A bordo van tu grupo, el capitán y la tripulación. No compartes el paseo con otros turistas.',
-      'Yes, the yacht is all yours 😊 Just your group, the captain and crew. You won’t share the boat with other guests.',
-    )
+  if (privacy && !(onboardTopics.smoking && privacy[0] !== 'recording'))
+    add(...privacy)
   if (departure)
     add(
       'departure',

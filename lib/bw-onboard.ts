@@ -28,6 +28,7 @@ export function onboard(
   boat: string | undefined,
   last: string | undefined,
   add: Add,
+  aboutRecording = false,
 ) {
   const s = input
     // Keep the double letters in beer, bathroom, food and pool.
@@ -183,7 +184,13 @@ export function onboard(
         ? spec.name + ' has ' + spec.bathrooms + ' full bathrooms on board.'
         : 'Mavie has two full bathrooms and Vive has three. Bathroom layouts vary by yacht.',
     )
-  if (photos.test(s))
+  if (
+    (photos.test(s) ||
+      /\b(mi camara|my camera|llevo (?:una )?camara|traer (?:una )?camara)\b/.test(
+        s,
+      )) &&
+    !aboutRecording
+  )
     add(
       'photos',
       'Para las fotos, yo aprovecharía cuando el yate esté fondeado. Pídele a la tripulación que te indique un buen lugar y pregunta antes de grabar a otras personas.',

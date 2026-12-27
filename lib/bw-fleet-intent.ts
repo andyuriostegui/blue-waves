@@ -1,6 +1,6 @@
-// Work on accent-folded text only. Allow one typo in a vessel noun, never in a
-// boat code or in numbers used to calculate a quote.
-function closeWord(word: string, target: string) {
+// Allow one typo in an accent-folded topic word. Never apply this to boat
+// codes, prices or numbers used to calculate a quote.
+export function closeWord(word: string, target: string) {
   if (target.length < 7) return word === target
   if (Math.abs(word.length - target.length) > 1) return false
   let i = 0

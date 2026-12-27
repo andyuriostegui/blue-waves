@@ -1,5 +1,6 @@
 import { SITE_WHATSAPP_LABEL } from './site'
 import { fleetIntent, ordinal } from './bw-fleet-intent'
+import { privacyReply } from './bw-privacy'
 import { type Channel, db, writeKey } from './bw-server'
 import { conversation, preferences, type Preferences } from './bw-mar'
 
@@ -124,10 +125,16 @@ export function parse(m: string, context: unknown, locale?: string) {
     (n) => nums[n],
   )
   const english =
+    /\b(discretion|discreet|privacy|confidential|just us|who else|captain|do you|does anyone|will anyone|cameras?|photos?|recorded|on board)\b/.test(
+      input,
+    ) ||
     /\b(advisor|how do i|phone number|call me|follow up|contact|someone|help me|boats|yachts|what else|another one|other options|people|guests|hours|quote|price|how much|hello|hi|yachts for|can i|can we|please|adults|booking|available|availability|private|what|where|recommend|birthday|thank you|thanks|crew|music|family|swim|drinks?|smoke|smoking|vaping|bathrooms?|restrooms?|how are you)\b/.test(
       value,
     )
   const spanish =
+    /\b(disc[kr]e[sc]ion|discret[ao]s?|privacidad|fotos?|graban|capitan|tripulacion|redes)\b/.test(
+      input,
+    ) ||
     /\b(seguimiento|contacten|contactarme|ayuda|hablar|asesora|embarcaciones|barcos|yates|flota|personas|precio|cotizar|cuanto|horas|hola|somos|quiero|asesor|adultos|privado|privada|que|cumple|recomiendas|gracias|nadar|incluye|beber|fumar|tomar|vapear|se puede|banos?|cervezas?)\b/.test(
       value,
     )
@@ -319,6 +326,12 @@ export async function respond(
 
   const { guests: p, language, budget } = context
   const earlier = parse('', prev, locale)
+  const privacy = privacyReply(input, earlier.topic)
+  if (privacy && privacy[0] !== 'private') {
+    // Keep private asides out of the event description sent to CRM and WhatsApp.
+    context.occasion = earlier.occasion
+    context.mood = earlier.mood
+  }
   const say = (es: string, en: string) => (language === 'en' ? en : es)
   const direct =
     say('Déjanos un mensaje aquí', 'Send us a message here') +
@@ -401,6 +414,59 @@ export async function respond(
     /^\s*(?:si|va|claro|dale|sale|ok|simon|de acuerdo|yes|sure|si porfa|porfa|a ver|perfecto|me gusta|me late|ajam|aja)[ !.,]*$/.test(
       input,
     )
+  // A short challenge changes the framing, not the rule or the booking.
+  const challenge =
+    /^(?:(?:y|pero|entonces|aunque|si|ni|con|and|but|even|what if) )*(?:es privado|sea privado|en privado|nadie me ve|nadie se entera|me dan permiso|permiso|pagando mas|tantito|uno|poquito|neta|segur[oa]|en serio|a escondidas|it s private|just one|really)$/.test(
+      input.replace(/[^a-z0-9]+/g, ' ').trim(),
+    )
+  if (challenge && earlier.topic === 'smoke')
+    return out(
+      say(
+        'Aunque el paseo sea privado, la regla es la misma. No se permite fumar a bordo.',
+        'The same rule applies to private trips. Smoking isn’t allowed on board.',
+      ),
+      'smoke',
+    )
+  if (challenge && earlier.topic === 'vape')
+    return out(
+      say(
+        'Incluso en una salida privada hay que confirmar lo del vape con el capitán antes de usarlo.',
+        'Even on a private trip, check with the captain before using a vape.',
+      ),
+      'vape',
+    )
+  if (
+    /\b(ya (?:pague|deposite|transferi|quedo (?:apartado|reservado|confirmado))|ya (?:esta|quedo) (?:mi |la )?(?:reserva|reservacion|fecha)|me (?:apartaste|reservaste)|con eso (?:ya )?(?:quedo|queda) (?:apartad[oa]|reservad[oa])|already paid|am i booked|is (?:my|the) (?:trip|booking) confirmed)\b/.test(
+      input,
+    )
+  )
+    return out(
+      say(
+        'Aquí puedo cotizarte el paseo. Para saber si tu fecha quedó apartada, el equipo tiene que revisar la reserva. No hace falta que compartas datos de pago en el chat.',
+        'I can quote the trip here. The team needs to check the booking to confirm the date. Please keep payment details out of this chat.',
+      ) +
+        ' ' +
+        follow,
+      'book',
+    )
+  if (
+    /\b(descuent\w*|rebaja\w*|mas barat\w*|cobran menos|discount|cheaper)\b/.test(
+      input,
+    ) &&
+    /\b(sin|si no|no (?:tomo|tomamos|bebo|bebemos|quiero|queremos)|without|don t)\b/.test(
+      input,
+    ) &&
+    /\b(tomo|tomamos|bebo|bebemos|cervezas?|chelas?|bebidas?|alcohol|drink\w*|beer)\b/.test(
+      input,
+    )
+  )
+    return out(
+      say(
+        'No tengo un descuento confirmado por dejar las bebidas. Si prefieren algo sin alcohol, podemos revisar qué aguas y refrescos incluye el yate.',
+        'There’s no confirmed discount for skipping drinks. We can check which soft drinks and waters come with the yacht.',
+      ),
+      'drinks',
+    )
   const intent = fleetIntent(
     input,
     !!(
@@ -432,7 +498,7 @@ export async function respond(
     more ||
     acceptSix ||
     (yes && earlier.topic === 'repeatfleet') ||
-    (!inputData.yacht && !picked && intent.browse)
+    (!privacy && !inputData.yacht && !picked && intent.browse)
   const continuing = earlier.guests === p && earlier.hours === context.hours
   const exclude =
     more && continuing
@@ -504,7 +570,13 @@ export async function respond(
     /\b(nadar|snork\w*|llevar|hacer|ruta|swim|pack|wear|itinerary)\b/.test(
       input,
     )
-  const info = conversation(input, context, askPrice, recommend && !adviceOnly)
+  const info = conversation(
+    input,
+    context,
+    askPrice,
+    recommend && !adviceOnly,
+    privacy,
+  )
   const extraOnly =
     info.topic &&
     (['drinks', 'smoke', 'vape', 'restroom', 'photos'].includes(info.topic) ||

@@ -300,3 +300,84 @@ test('WhatsApp handoff uses the published number and an editable, limited trip s
   const cleared=await talk('empezar de nuevo')
   assert.doesNotMatch(cleared.whatsappDraft,/Hércules|12 personas/)
 })
+
+test('Mar answers the screenshot in order, even after a handoff, without losing the quote',async()=>{
+  const talk=dialogue()
+  await talk('Hércules para 12 personas 6 horas')
+  await talk('¿está disponible?')
+  for(const [line,rule] of [
+    ['se puede beber?',/24 cervezas.*24 aguas/],
+    ['fumar?',/no se permite fumar/i],
+    ['y afuera?',/cubierta/],
+    ['¿y vapear?',/no está confirmado.*capitán/],
+    ['y qué tal en cubierta?',/Tampoco.*capitán/],
+    ['¿y un cigarro electrónico?',/vape.*capitán/],
+  ]){
+    const r=await talk(line)
+    assert.match(r.output,rule)
+    assert.equal(r.showWhatsApp,false)
+    assert.equal(r.open,false)
+    assert.equal(r.context.yacht,'hercules')
+    assert.equal(r.context.guests,12)
+    assert.equal(r.context.hours,6)
+  }
+  assert.match((await talk('y cuánto me sale?')).output,/13,800/)
+  assert.ok((await talk('dame el whatsapp')).showWhatsApp)
+})
+
+test('Boat-specific drinks, slang, outside drinks, policies and short follow-ups',async()=>{
+  const talk=dialogue()
+  assert.match((await talk('se puede beber?')).output,/Hércules.*24 cervezas/)
+  const b=await talk('¿y en el Belleza?')
+  assert.match(b.output,/24 bebidas/)
+  assert.doesNotMatch(b.output,/cerveza/)
+  assert.match((await talk('¿y en el Mavie?')).output,/Mavie.*24 cervezas/)
+  assert.match((await talk('puedo llevar las mías?')).output,/descorche/)
+  assert.match((await talk('hay barra libre?')).output,/No tengo confirmada/)
+  assert.match((await talk('incluye tequila?')).output,/no aparece como incluida/)
+  for(const question of ['se puede tomar?', 'pistear?', '¿se puede beber alcohol?', 'y unas chelas?', 'cervezas?', 'cheves?']){
+    const r=await talk(question)
+    assert.match(r.output,/24 cervezas/)
+    assert.doesNotMatch(r.output,/asesor|WhatsApp|comer/)
+  }
+  const both=await talk('se puede beber y fumar?')
+  assert.match(both.output,/24 cervezas/)
+  assert.match(both.output,/no se permite fumar/)
+  assert.match((await talk('fumar vape?')).output,/no está confirmado/)
+  assert.match((await talk('¿y si llevo a mi bebé?')).output,/peques/)
+})
+
+test('Onboard questions and playful conversation avoid irrelevant pricing and transfers',async()=>{
+  const talk=dialogue()
+  for(const [line,rule] of [
+    ['Tengo una pregunta tonta',/confianza/],
+    ['¿dónde hago pipí?',/baño/],
+    ['y en el vive?',/3 baños/],
+    ['tiene wifi?',/Vive tiene wifi/],
+    ['puedo cargar el teléfono?',/batería/],
+    ['¿puedo tomar fotos?',/fotos/],
+    ['¿me puedo dormir?',/siesta/],
+    ['¿se ven sirenas?',/cuentos/],
+    ['¿qué llevo? traje de baño?',/ropa ligera/],
+    ['¿cómo flota un yate?',/empuje/],
+    ['cuéntame un chiste',/pez/],
+    ['otro chiste',/ola/],
+  ]){
+    const result=await talk(line)
+    assert.match(result.output,rule)
+    assert.doesNotMatch(result.output,/seguimiento|asesor|cervezas|MXN/)
+    assert.equal(result.showWhatsApp,false)
+  }
+})
+
+test('English questions about drinks and smoking also work in sequence',async()=>{
+  const talk=dialogue('en')
+  assert.match((await talk('Can we drink?')).output,/24 beers/)
+  assert.match((await talk('And bring my own?')).output,/corkage/)
+  assert.match((await talk('Smoking?')).output,/isn’t allowed/)
+  assert.match((await talk('And on deck?')).output,/isn’t allowed/)
+  assert.match((await talk('Vaping?')).output,/check with the captain/)
+  assert.match((await talk('Can I take photos?')).output,/photos/)
+  assert.match((await talk('Does Mavie have a bathroom?')).output,/2 full bathrooms/)
+  assert.match((await talk('any beer?')).output,/24 beers/)
+})

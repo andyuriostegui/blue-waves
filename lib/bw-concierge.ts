@@ -124,11 +124,11 @@ export function parse(m: string, context: unknown, locale?: string) {
     (n) => nums[n],
   )
   const english =
-    /\b(advisor|how do i|phone number|call me|follow up|contact|someone|help me|boats|yachts|what else|another one|other options|people|guests|hours|quote|price|how much|hello|hi|yachts for|can i|please|adults|booking|available|availability|private|what|where|recommend|birthday|thank you|thanks|crew|music|family|swim|drinks|how are you)\b/.test(
+    /\b(advisor|how do i|phone number|call me|follow up|contact|someone|help me|boats|yachts|what else|another one|other options|people|guests|hours|quote|price|how much|hello|hi|yachts for|can i|can we|please|adults|booking|available|availability|private|what|where|recommend|birthday|thank you|thanks|crew|music|family|swim|drinks?|smoke|smoking|vaping|bathrooms?|restrooms?|how are you)\b/.test(
       value,
     )
   const spanish =
-    /\b(seguimiento|contacten|contactarme|ayuda|hablar|asesora|embarcaciones|barcos|yates|flota|personas|precio|cotizar|cuanto|horas|hola|somos|quiero|asesor|adultos|privado|privada|que|cumple|recomiendas|gracias|hola|nadar|somos|incluye)\b/.test(
+    /\b(seguimiento|contacten|contactarme|ayuda|hablar|asesora|embarcaciones|barcos|yates|flota|personas|precio|cotizar|cuanto|horas|hola|somos|quiero|asesor|adultos|privado|privada|que|cumple|recomiendas|gracias|nadar|incluye|beber|fumar|tomar|vapear|se puede|banos?|cervezas?)\b/.test(
       value,
     )
   const language: 'es' | 'en' = english
@@ -370,6 +370,9 @@ export async function respond(
     (/\b(asesor(?:a|es)?|contacto|contact|contactar(?:los|me|te)?|agent|advisor|humano|llamame|llamen|contacten|hablar con (?:alguien|una persona)|seguimiento|tel(?:efono)?|numero de contacto|su numero|tu numero|algun numero|pasame el numero|cual es el numero|dame el numero|hablar con ustedes|wh?ats?ap+p?|whats(?! (?:included|the|a|your favorite|on|it|up|for|there|available))|wasap+|wasape|wsp|phone number|call me|follow up|talk to someone)\b/.test(
       input,
     ) &&
+      !/\b(cargar|cargador|enchufe|bateria|senal|wifi|internet)\b/.test(
+        input,
+      ) &&
       !/\b(eres|are you)\b/.test(input)) ||
     /\d{7}/.test(input)
   )
@@ -463,7 +466,7 @@ export async function respond(
     ) ||
     !!(inputData.guests && context.topic === 'recommend' && !context.hours)
   const availability =
-    /\b(disponible|disponibles|disponibilidad|available|availability|horario|schedule|libre|hay lugar|tienen lugar|para el dia|para manana|para hoy|para el sabado|para el domingo|tomorrow|this weekend)\b/.test(
+    /\b(disponible|disponibles|disponibilidad|available|availability|horario|schedule|(?<!barra |aire )libre|hay lugar|tienen lugar|para el dia|para manana|para hoy|para el sabado|para el domingo|tomorrow|this weekend)\b/.test(
       input,
     )
   const unit =
@@ -504,9 +507,10 @@ export async function respond(
   const info = conversation(input, context, askPrice, recommend && !adviceOnly)
   const extraOnly =
     info.topic &&
-    /\b(comida|jet ?ski|moto|tobogan|catering|bebidas|dj|decoracion|pastel|food|drinks|extras)\b/.test(
-      input,
-    ) &&
+    (['drinks', 'smoke', 'vape', 'restroom', 'photos'].includes(info.topic) ||
+      /\b(comida|jet ?ski|moto|tobogan|catering|bebidas|dj|decoracion|pastel|food|drinks|extras)\b/.test(
+        input,
+      )) &&
     !numeric
   if (info.topic === 'book') return out(info.text + ' ' + follow, 'book')
   const offerList =
@@ -721,11 +725,11 @@ export async function respond(
         ),
         'thanks',
       )
-    if (earlier.topic === 'fallback' || earlier.topic === 'unknown')
+    if (earlier.topic === 'fallback')
       return out(
         say(
-          'El equipo te puede ayudar a confirmar ese detalle.',
-          'I’d like our team to check that detail for you.',
+          'Ese detalle sí me falta. Si prefieres, puedes preguntárselo directamente a la tripulación por medio de Blue Waves.',
+          'I don’t have that detail. If you’d like, Blue Waves can check with the crew.',
         ) +
           ' ' +
           follow,
@@ -733,8 +737,10 @@ export async function respond(
       )
     return out(
       say(
-        'Cuéntame un poquito más 😊 ¿Es algo que te gustaría hacer durante el paseo o una duda sobre el yate?',
-        'Tell me a bit more 😊 Are you thinking of an activity or wondering about the boat itself?',
+        /\b(puedo|pueden|podemos|se puede|permiten|dejan)\b/.test(input)
+          ? '¿Lo quieres llevar a bordo o hacer durante el paseo? Así te digo qué sabemos y qué habría que revisar con el capitán.'
+          : 'Me perdí un poquito 😅 ¿Me lo cuentas con otras palabras?',
+        'I didn’t quite catch that 😊 Could you put it another way?',
       ),
       'fallback',
       true,

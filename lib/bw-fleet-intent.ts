@@ -36,8 +36,11 @@ export function fleetIntent(input: string, aboutBoats: boolean) {
     .trim()
     .replace(/\s+/g, ' ')
   const vessel = s.split(' ').some((w) => nouns.some((n) => closeWord(w, n)))
+  // "¿Cómo flota un yate?" is about buoyancy, not the fleet catalog.
+  if (/\b(?:como|por que) (?:el |un )?(?:(?:barco|yate) )?flota\b/.test(s))
+    return { browse: false, another: false }
   const detail =
-    /\b(incluy\w*|incluid\w*|privad\w*|comida|bebidas?|pagar|comer|nadar|hacer|actividades|decoracion|paseo|musica|ruta|horarios?|horas de salida|included|private|drinks?|food|activities)\b/.test(
+    /\b(incluy\w*|incluid\w*|privad\w*|comida|bebidas?|beber|tomar|alcohol|cervezas?|fum\w*|vap\w*|banos?|fotos?|wifi|pagar|comer|nadar|hacer|actividades|decoracion|paseo|musica|ruta|horarios?|horas de salida|included|private|drinks?|smok\w*|bathrooms?|food|activities)\b/.test(
       s,
     )
   if (

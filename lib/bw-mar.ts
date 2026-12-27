@@ -1,3 +1,5 @@
+import { onboard } from './bw-onboard'
+
 export type Preferences = {
   occasion?: 'birthday' | 'anniversary' | 'friends' | 'family' | 'bachelorette'
   mood?: 'relax' | 'party' | 'water'
@@ -95,8 +97,9 @@ export function conversation(
   const includes = matches(
     /\b(incluy\w*|incluid[oa]s?|viene con|que trae|que tiene|inclu[iy]\w*|included|includes|come with)\b/,
   )
+  const onboardTopics = onboard(s, boat, repeated, add)
   const food = matches(
-    /\b(comida|comer|bebidas?|alcohol|botellas?|cervezas?|chelas?|botanas?|alimentos?|hielera|refrescos?|vino|food|drink\w*|alcohol|beer|bring|beverages?|catering|lunch)\b/,
+    /\b(comida|comer|botanas?|alimentos?|hielera|tacos?|pizza|sandwich\w*|fruta|cenar|desayun\w*|hambre|snacks?|eat|food|catering|lunch|dinner|hungry)\b/,
   )
   const departure = matches(
     /\b(de donde|desde donde|punto de (?:salida|encuentro)|donde (?:salen|salimos|abordamos|se aborda|esta[n]? ubicados)|marina|ubicacion|direccion|donde queda|como llego|depart|departure|where (?:are you|do we meet))\b/,
@@ -130,7 +133,7 @@ export function conversation(
     activities ||
     route ||
     (yes && repeated === 'plan') ||
-    (more && !quote && !recommend && !topic && repeated !== 'route')
+    (more && !quote && !recommend && !topic && !food && repeated !== 'route')
   )
     add(
       'route',
@@ -141,7 +144,7 @@ export function conversation(
           : 'Normalmente salimos de Cancún rumbo a Isla Mujeres. Pueden poner música, nadar en Punta Norte o simplemente descansar en cubierta. Si el clima ayuda, el capitán puede elegir un punto para hacer snorkel.',
       'We usually sail from Cancún to Isla Mujeres. You can play music, swim at Punta Norte or just stretch out on deck. If conditions allow, the captain can pick a snorkeling spot.',
     )
-  if ((includes || (more && repeated === 'route')) && !food) {
+  if ((includes || (more && repeated === 'route')) && !food && !topic) {
     if (boat === 'belleza')
       add(
         'includes',
@@ -167,7 +170,7 @@ export function conversation(
         'Your charter includes the private yacht and crew. Food, drinks, fuel and water toys vary by yacht and route. Do you have a boat in mind?',
       )
   }
-  if (food) {
+  if (food && !(onboardTopics.bar && matches(/\b(llevar|traer|bring)\b/))) {
     if (matches(/\b(llevar|subir|traer|met\w*|bring|own|nuestra|mi propia)\b/))
       add(
         'food',
@@ -177,12 +180,7 @@ export function conversation(
     else
       add(
         'food',
-        (boat === 'belleza'
-          ? 'Belleza incluye 24 bebidas de cortesía. '
-          : boat === 'hercules'
-            ? 'Hércules incluye 24 aguas y 24 cervezas. '
-            : '') +
-          'Pueden comer a bordo y pedir opciones como fruta o una tabla para compartir. El menú y el costo se confirman al cotizar.',
+        'Pueden comer a bordo y pedir opciones como fruta o una tabla para compartir. El menú y el costo se confirman al cotizar.',
         'You can eat on board. Fruit and sharing platters are options to ask about. The menu and cost depend on the boat and need confirmation.',
       )
   }
@@ -228,7 +226,7 @@ export function conversation(
     )
   if (
     matches(
-      /\b(banos?|regadera|bathroom|restroom|camarotes?|habitaciones?|cama|cocina|cabins?|aire acondicionado)\b/,
+      /\b(regadera|camarotes?|habitaciones?|cama|cocina|cabins?|aire acondicionado)\b/,
     )
   )
     add(
@@ -244,6 +242,8 @@ export function conversation(
     )
   if (
     matches(/\b(capitan|tripulacion|maneja|conduce|sailor|captain|crew)\b/) &&
+    !onboardTopics.smoking &&
+    topic !== 'helm' &&
     !isPrivate &&
     !includes
   )
@@ -254,6 +254,7 @@ export function conversation(
     )
   if (
     matches(/\b(musica|bocina|bluetooth|playlist|music|dj|speakers?)\b/) &&
+    topic !== 'music' &&
     !activities &&
     !includes
   )
@@ -282,7 +283,8 @@ export function conversation(
     matches(
       /\b(que (?:debo |tengo que |hay que |puedo )?llevar|que (?:me )?pongo|ropa|bloqueador|traje de bano|what (?:should i|to) (?:pack|wear|bring))\b/,
     ) &&
-    !food
+    !food &&
+    !topic
   )
     add(
       'pack',

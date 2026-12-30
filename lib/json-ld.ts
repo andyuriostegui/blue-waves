@@ -1,3 +1,4 @@
+import { galleryRate } from './bw-prices'
 import {
   EXPERIENCIAS_OG_IMAGE,
   EXPERIENCIAS_PATH,
@@ -21,7 +22,6 @@ import {
 import {
   getYachtImages,
   getYachtSlug,
-  parseYachtPrice,
   type Yacht,
 } from '@/lib/yachts'
 import { averageRating, type YachtReview } from '@/lib/yacht-reviews'
@@ -188,7 +188,8 @@ export function yachtProductJsonLd(
   const slug = getYachtSlug(yacht)
   const url = localeUrl(locale, `/yates/${slug}`)
   const images = getYachtImages(yacht).map(toAbsoluteUrl)
-  const price = parseYachtPrice(yacht)
+  const rate = galleryRate(yacht)
+  const price = rate?.rates[6]
   const available = yacht.available !== false
   const rating = averageRating(reviews)
   const size = yacht.size?.trim()
@@ -264,8 +265,13 @@ export function yachtProductJsonLd(
           '@type': 'Offer',
           '@id': `${url}#offer`,
           url,
-          priceCurrency: yacht.currency || 'MXN',
-          ...(price != null ? { price: price.toFixed(2) } : {}),
+          ...(price && rate ? {
+            price: price.toFixed(2),
+            priceCurrency: rate.currency,
+            description: locale === 'es'
+              ? `Renta base de 6 horas. Muelle adicional de ${rate.dockFee} MXN por persona.`
+              : `6-hour base charter. Additional dock fee of ${rate.dockFee} MXN per guest.`,
+          } : {}),
           availability: available
             ? 'https://schema.org/InStock'
             : 'https://schema.org/OutOfStock',

@@ -4,6 +4,7 @@ import Image from "next/image";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Ruler, Users, Wind, Anchor, Maximize2, Loader2, ChevronLeft, ChevronRight } from "lucide-react";
+import { galleryRate } from "@/lib/bw-prices";
 import { useI18n } from "@/components/LocaleProvider";
 import { localizePath } from "@/lib/i18n/config";
 import { getYachtSlug, type Yacht } from "@/lib/yachts";
@@ -19,6 +20,7 @@ export default function Fleet({
 }) {
   const { dict, locale } = useI18n();
   const [selectedYacht, setSelectedYacht] = useState<Yacht | null>(null);
+  const rate = selectedYacht && galleryRate(selectedYacht);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [isZoomed, setIsZoomed] = useState(false);
 
@@ -31,6 +33,7 @@ export default function Fleet({
   const closeModal = () => {
     setSelectedYacht(null);
     setIsZoomed(false);
+    setCurrentImageIndex(0);
     if (window.history.state?.modal === 'abierto') {
       window.history.back();
     }
@@ -47,6 +50,7 @@ export default function Fleet({
       const handlePhoneBackButton = () => {
         setSelectedYacht(null);
         setIsZoomed(false);
+        setCurrentImageIndex(0);
       };
       window.addEventListener('popstate', handlePhoneBackButton);
 
@@ -65,8 +69,6 @@ export default function Fleet({
       };
     } else {
       document.body.style.overflow = 'unset';
-      setIsZoomed(false);
-      setCurrentImageIndex(0);
     }
   }, [selectedYacht]);
 
@@ -142,7 +144,7 @@ export default function Fleet({
                   sizes="(max-width: 768px) 50vw, 33vw"
                 />
                 <div className="absolute inset-0 bg-gradient-to-t from-[#0A192F] via-transparent to-transparent opacity-70 md:opacity-50 md:group-hover:opacity-80 transition-opacity duration-500" />
-                <PriceCorners name={yacht.name} />
+                <PriceCorners yacht={yacht} />
                 <div className="absolute inset-x-0 bottom-0 flex justify-center px-3 pb-3 md:px-6 md:pb-8">
                   <Link
                     href={localizePath(locale, `/yates/${getYachtSlug(yacht)}`)}
@@ -219,7 +221,7 @@ export default function Fleet({
                     unoptimized
                   />
                   <div className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/50 to-transparent pointer-events-none" />
-                  <PriceCorners name={selectedYacht.name} avoidClose />
+                  <PriceCorners yacht={selectedYacht} avoidClose />
 
                   {/* Flechas de navegación */}
                   {(selectedYacht.images?.length ?? 0) > 1 && (
@@ -286,6 +288,22 @@ export default function Fleet({
                     <h2 className="font-serif text-3xl md:text-5xl italic text-[#0A192F] mt-2 mb-4 md:mb-6 leading-tight">{selectedYacht.name}</h2>
                     <div className="h-1 w-12 bg-blue-600 mb-6 md:mb-8" />
                   </div>
+                  {rate ? (
+                    <div className="space-y-1 text-sm text-[#0A192F]">
+                      <p className="font-semibold">{locale === "es" ? "Renta base" : "Base charter"} · {rate.currency}</p>
+                      <p>{Object.entries(rate.rates).map(([h, price]) =>
+                        h + " h $" + price?.toLocaleString("en-US")
+                      ).join(" · ")}</p>
+                      <p>{locale === "es"
+                        ? `Hasta ${rate.included} personas. Se suman ${rate.dockFee} MXN de muelle por persona.`
+                        : `Up to ${rate.included} guests. Add ${rate.dockFee} MXN per guest for dock fees.`}</p>
+                      {rate.max > rate.included && <p>{locale === "es"
+                        ? `Pasajero extra ${rate.extraFee.toLocaleString("en-US")} MXN. Máximo ${rate.max}, sujeto a confirmación.`
+                        : `Each extra guest is ${rate.extraFee.toLocaleString("en-US")} MXN. Up to ${rate.max}, subject to approval.`}</p>}
+                    </div>
+                  ) : (
+                    <p className="text-sm text-zinc-600">{locale === "es" ? "Tarifa por confirmar" : "Rate pending confirmation"}</p>
+                  )}
                   <div className="max-h-[120px] md:max-h-[300px] overflow-y-auto pr-2">
                     <p className="text-zinc-600 font-light leading-relaxed text-sm md:text-base whitespace-pre-line">
                       {selectedYacht.description}
@@ -379,42 +397,11 @@ export default function Fleet({
   );
 }
 
-function normalizeYachtName(name: string) {
-  return name
-    .toLowerCase()
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[^a-z0-9]+/g, ' ')
-    .trim();
-}
-
-function getYachtPrice(name: string): number | null {
-  const n = normalizeYachtName(name);
-
-  if (n.includes('mavie')) return 15000;
-  if (n.includes('seafari')) return 19000;
-  if (n.includes('san remo') || n.includes('sunseeker') || n.includes('comaye')) return 20000;
-  if (n.includes('pershing') || n.includes('principe')) return 32000;
-  // "miami" contains "mia"
-  if (n.includes('miami')) return 25000;
-  if (n.includes('mia')) return 9000;
-  if (n.includes('vive') || n.includes('dyna')) return 72000;
-  if (n.includes('golden')) return null;
-  if (n.includes('v v')) return 114000;
-  if (n.includes('azimut')) return 114000;
-  if (n.includes('atenea')) return 16000;
-  if (n.includes('belleza')) return 48000;
-  if (n.includes('calypso')) return 15000;
-  if (n.includes('dejavu') || n.includes('deja vu')) return 15000;
-  if (n.includes('dolce')) return 16000;
-  if (n.includes('forever')) return 28000;
-  if (n.includes('necessity')) return 23000;
-  return null;
-}
-
-function PriceCorners({ name, avoidClose = false }: { name: string; avoidClose?: boolean }) {
-  const mxn = getYachtPrice(name);
-  if (!mxn) return null;
+function PriceCorners({ yacht, avoidClose = false }: { yacht: Yacht; avoidClose?: boolean }) {
+  const { locale } = useI18n();
+  const rate = galleryRate(yacht);
+  const rent = rate?.rates[6];
+  if (!rate || !rent) return null;
 
   return (
     <div
@@ -423,13 +410,16 @@ function PriceCorners({ name, avoidClose = false }: { name: string; avoidClose?:
       }`}
     >
       <p className="text-[7px] md:text-[10px] tracking-[0.42em] uppercase text-white font-bold drop-shadow-[0_1px_8px_rgba(0,0,0,0.9)]">
-        MXN
+        6 h · {rate.currency}
       </p>
       <p
         className="font-serif italic text-white text-[17px] md:text-[32px] leading-none mt-0.5"
         style={{ textShadow: '0 2px 14px rgba(0,0,0,0.85), 0 0 22px rgba(255,255,255,0.28)' }}
       >
-        ${mxn.toLocaleString('es-MX')}
+        ${rent.toLocaleString('en-US')}
+      </p>
+      <p className="mt-1 text-[10px] md:text-xs text-white font-semibold drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
+        + ${rate.dockFee} MXN {locale === "es" ? "muelle por persona" : "dock fee per guest"}
       </p>
     </div>
   );

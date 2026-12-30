@@ -39,15 +39,15 @@ test('multi-turn Spanish and English, prices, limits and availability',async()=>
   const b=await talk('18',a.context)
   assert.match(b.output,/horas/)
   const c=await talk('6',b.context)
-  assert.match(c.output,/40,700/)
-  assert.match(c.output,/67,200/)
+  assert.match(c.output,/21,600/)
+  assert.match(c.output,/23,100/)
   assert.doesNotMatch(c.output,/Hércules/)
   assert.match((await talk('¿Hay disponibilidad?',c.context)).output,/asesor/)
-  assert.match((await talk('Solo precio de Hércules para 12 personas, 6 horas, sin fecha')).output,/13,800/)
+  assert.match((await talk('Solo precio de Seafari para 12 personas, 6 horas, sin fecha')).output,/20,400/)
   assert.match((await talk('Hercules for 13 guests 6 hours')).output,/capacity/)
-  assert.match((await talk('Seafari para 10 personas 6 horas')).output,/confirmar la tarifa/)
-  assert.match((await talk('Belleza para 22 personas 8 horas')).output,/54,300/)
-  assert.match((await talk('Hercules for 10 guests 4 hours')).output,/11,500/)
+  assert.match((await talk('Hércules para 10 personas 6 horas')).output,/confirmar la tarifa/)
+  assert.match((await talk('Belleza para 22 personas 8 horas')).output,/67,400/)
+  assert.match((await talk('Mavie for 10 guests 4 hours')).output,/15,000/)
   assert.match((await talk('Vive para 18 personas 6 horas, presupuesto de 60 mil')).output,/superan/)
   assert.equal((await chat.POST(request({message:'hola'},'https://example.org'))).status,403)
   assert.equal((await chat.POST(request({message:'hola'}))).status,200)
@@ -146,7 +146,7 @@ test('Mar recommends instead of looping and remembers the group and yacht across
   await talk('20')
   const rec=await talk('que me recomiendas?')
   assert.match(rec.output,/Belleza.*6 horas/)
-  assert.match(rec.output,/\$41,000.*\$2,050/)
+  assert.match(rec.output,/\$51,000.*\$2,550/)
   assert.doesNotMatch(rec.output,/Cuántas horas/)
   assert.equal(rec.open,false)
   const privacy=await talk('oye es privado? que hacen en el yate?')
@@ -154,13 +154,13 @@ test('Mar recommends instead of looping and remembers the group and yacht across
   assert.match(privacy.output,/Isla Mujeres/)
   assert.equal(privacy.open,false)
   const longer=await talk('¿Y por ocho horas?')
-  assert.match(longer.output,/51,000/)
-  assert.match((await talk('¿Cuánto es el muelle?')).output,/3,000/)
+  assert.match(longer.output,/63,000/)
+  assert.match((await talk('¿Cuánto es el muelle?')).output,/4,000/)
   assert.match((await talk('¿Y qué incluye?')).output,/tapete.*24 bebidas/)
   assert.match((await talk('¿y si llueve?')).output,/capitán/)
   assert.match((await talk('¿hay disponibilidad?')).output,/asesor/)
   assert.match((await talk('muchas gracias')).output,/gusto/)
-  assert.match((await talk('¿y si somos dieciocho personas por seis horas?')).output,/40,700/)
+  assert.match((await talk('¿y si somos dieciocho personas por seis horas?')).output,/21,600/)
   const reset=await talk('empezar de nuevo')
   assert.equal(reset.context.guests,undefined)
   assert.equal(reset.context.focus,undefined)
@@ -174,7 +174,7 @@ test('Mar chats without requiring a quote, remembers the occasion and handles sa
   assert.match((await talk('sí')).output,/tarde/)
   assert.match((await talk('No sé nadar')).output,/cubierta/)
   assert.match((await talk('somos veinte')).output,/Belleza/)
-  assert.match((await talk('¿y tú qué me recomiendas?')).output,/41,000/)
+  assert.match((await talk('¿y tú qué me recomiendas?')).output,/51,000/)
   assert.match((await talk('¿puedo llevar mis chelas?')).output,/política/)
   const kids=dialogue()
   await kids('¿pueden ir niños?')
@@ -190,8 +190,8 @@ test('English, capacity and changing choices',async()=>{
   assert.match((await talk('tell me more')).output,/Isla Mujeres/)
   assert.match((await talk('Hercules for twenty guests six hours')).output,/capacity/)
   assert.match((await talk('yes')).output,/Belleza.*6 hours/)
-  assert.match((await talk('yes')).output,/51,000/)
-  assert.match((await talk('per person?')).output,/2,550/)
+  assert.match((await talk('yes')).output,/63,000/)
+  assert.match((await talk('per person?')).output,/3,150/)
 })
 test('optional device model never downloads or alters the fallback on unsafe text or errors',async()=>{
   const {localAnswer}=moduleAt('lib/bw-local')
@@ -220,51 +220,58 @@ test('optional device model never downloads or alters the fallback on unsafe tex
 test('fleet requests recover from a missing tariff, including the exact typo from chat',async()=>{
   for(const message of ['que otras embaecaciones tienes?', '¿qué otras embarcaciones tienes?', 'y qué otros barcos manejan', '¿qué más tienes?', 'otros yates', 'otras', 'sí']){
     const talk=dialogue()
-    const first=await talk('Seafari para 12 personas por 6 horas')
+    const first=await talk('Hércules para 12 personas por 6 horas')
     assert.match(first.output,/confirmar la tarifa/)
     const other=await talk(message)
-    assert.match(other.output,/Hércules.*13,800/)
-    assert.match(other.output,/Mavie/)
-    assert.doesNotMatch(other.output,/asesor|seguimiento|Seafari/)
+    assert.match(other.output,/Venus.*17,400/)
+    assert.match(other.output,/Dejavu/)
+    assert.doesNotMatch(other.output,/asesor|seguimiento|Hércules/)
     assert.equal(other.context.guests,12)
     assert.equal(other.context.hours,6)
     assert.equal(other.open,false)
     assert.equal(other.showFleet,true)
-    assert.equal((await talk('la segunda')).context.yacht,'mavie')
-    assert.equal((await talk('y el primero?')).context.yacht,'hercules')
+    assert.equal((await talk('la segunda')).context.yacht,'dejavu')
+    assert.equal((await talk('y el primero?')).context.yacht,'venus')
     const more=await talk('otras opciones')
-    assert.doesNotMatch(more.output,/Hércules|Mavie|Príncipe/)
-    assert.match(more.output,/Belleza/)
+    assert.doesNotMatch(more.output,/Venus|Dejavu|Mavie/)
+    assert.match(more.output,/Venezia/)
   }
 })
 test('browsing with no dates and after unknown, no looping or invented availability',async()=>{
   const r=await respond('que otras embaecaciones tienes?','x','web',{topic:'unknown'})
-  assert.match(r.output,/Hércules.*12/)
+  assert.match(r.output,/Seafari.*15/)
   assert.match(r.output,/Cuántos/)
   assert.doesNotMatch(r.output,/asesor|horas|disponible/)
   const talk=dialogue()
   await talk('Qué yates tienen para 20 personas?')
   const quote=await talk('sí')
-  assert.match(quote.output,/41,000/)
-  assert.match(quote.output,/70,500/)
+  assert.match(quote.output,/51,000/)
+  assert.match(quote.output,/89,000/)
   assert.doesNotMatch(quote.output,/Hércules|Mavie/)
-  assert.match((await talk('¿qué otras opciones hay?')).output,/Ya vimos/)
-  assert.match((await talk('si')).output,/41,000/)
+  for(let i=0;i<8;i++){
+    const next=await talk('¿qué otras opciones hay?')
+    if(next.context.topic==='repeatfleet'){
+      assert.match(next.output,/Ya vimos/)
+      break
+    }
+    assert.ok(i<7)
+  }
+  assert.match((await talk('si')).output,/Dejavu.*26,500/)
   assert.match((await talk('¿qué incluyen los yates?')).output,/tripulación/)
   assert.match((await talk('¿qué otras bebidas puedo llevar?')).output,/política/)
   const en=dialogue('en')
-  await en('Seafari for 10 guests 6 hours')
-  assert.match((await en('What other boats do you have?')).output,/Hércules.*13,500/)
+  await en('Hercules for 10 guests 6 hours')
+  assert.match((await en('What other boats do you have?')).output,/Venus.*17,000/)
 })
 test('unsupported duration gives boats by capacity and waits before changing hours',async()=>{
   const talk=dialogue()
-  await talk('Belleza para 20 personas por 4 horas')
+  await talk('Belleza para 20 personas por 7 horas')
   const options=await talk('que otras embaecaciones tienes?')
   assert.match(options.output,/Vive/)
   assert.doesNotMatch(options.output,/Belleza|Hércules|Mavie|\$/)
-  assert.equal(options.context.hours,4)
+  assert.equal(options.context.hours,7)
   const accepted=await talk('sí')
-  assert.match(accepted.output,/70,500/)
+  assert.match(accepted.output,/89,000/)
   assert.doesNotMatch(accepted.output,/Belleza/)
   assert.equal(accepted.context.hours,6)
   const reset=await talk('otro viaje')
@@ -275,7 +282,7 @@ test('unsupported duration gives boats by capacity and waits before changing hou
 test('WhatsApp handoff uses the published number and an editable, limited trip summary',async()=>{
   const {getWhatsAppUrl,SITE_WHATSAPP_LABEL}=moduleAt('lib/site')
   const talk=dialogue()
-  const q=await talk('Hércules para 12 personas 6 horas presupuesto de 50 mil')
+  const q=await talk('Mavie para 12 personas 6 horas presupuesto de 50 mil')
   assert.equal(q.showWhatsApp,false)
   for(const message of ['¿Hay disponibilidad?', 'pedir seguimiento','quiero un asesor','dame tu wasap','quiero reservar','mi correo es guest@example.com y mi numero 5551234567']){
     const j=await talk(message)
@@ -287,7 +294,7 @@ test('WhatsApp handoff uses the published number and an editable, limited trip s
     const url=new URL(getWhatsAppUrl(j.whatsappDraft))
     assert.equal(url.origin,'https://wa.me')
     assert.equal(url.pathname,'/5219993388888')
-    assert.match(url.searchParams.get('text'),/Hércules.*12 personas.*6 horas/)
+    assert.match(url.searchParams.get('text'),/Mavie.*12 personas.*6 horas/)
     assert.doesNotMatch(decodeURIComponent(url.href), /guest@|5551234567|50,000|TEST|lead|token/)
   }
   const en=await dialogue()('How do I contact an advisor?')
@@ -298,12 +305,12 @@ test('WhatsApp handoff uses the published number and an editable, limited trip s
   assert.equal(other.showWhatsApp,false)
   assert.equal(other.whatsappDraft,undefined)
   const cleared=await talk('empezar de nuevo')
-  assert.doesNotMatch(cleared.whatsappDraft,/Hércules|12 personas/)
+  assert.doesNotMatch(cleared.whatsappDraft,/Mavie|12 personas/)
 })
 
 test('Mar answers the screenshot in order, even after a handoff, without losing the quote',async()=>{
   const talk=dialogue()
-  await talk('Hércules para 12 personas 6 horas')
+  await talk('Mavie para 12 personas 6 horas')
   await talk('¿está disponible?')
   for(const [line,rule] of [
     ['se puede beber?',/24 cervezas.*24 aguas/],
@@ -317,11 +324,11 @@ test('Mar answers the screenshot in order, even after a handoff, without losing 
     assert.match(r.output,rule)
     assert.equal(r.showWhatsApp,false)
     assert.equal(r.open,false)
-    assert.equal(r.context.yacht,'hercules')
+    assert.equal(r.context.yacht,'mavie')
     assert.equal(r.context.guests,12)
     assert.equal(r.context.hours,6)
   }
-  assert.match((await talk('y cuánto me sale?')).output,/13,800/)
+  assert.match((await talk('y cuánto me sale?')).output,/17,400/)
   assert.ok((await talk('dame el whatsapp')).showWhatsApp)
 })
 
@@ -384,7 +391,7 @@ test('English questions about drinks and smoking also work in sequence',async()=
 
 test('discretion screenshot, corrections, follow-ups, and a return to the quote',async()=>{
   const talk=dialogue()
-  await talk('Hércules para 12 personas por 6 horas')
+  await talk('Mavie para 12 personas por 6 horas')
   const first=await talk('es todo con discresion?')
   assert.match(first.output,/privado.*capitán.*fotos/)
   const next=await talk('discrecion')
@@ -395,14 +402,14 @@ test('discretion screenshot, corrections, follow-ups, and a return to the quote'
     assert.equal(r.showWhatsApp,false)
     assert.doesNotMatch(r.output,/perdí|asesor|WhatsApp/)
     assert.equal(r.context.guests,12)
-    assert.equal(r.context.yacht,'hercules')
+    assert.equal(r.context.yacht,'mavie')
     assert.equal(r.context.hours,6)
   }
   assert.match((await talk('¿Y las fotos?')).output,/no salir en fotos/)
   assert.match((await talk('y ustedes las suben?')).output,/no suba/)
   assert.match((await talk('¿cómo se lo pido?')).output,/Preferimos/)
   assert.match((await talk('¿y el capitán?')).output,/siguen a bordo/)
-  assert.match((await talk('¿y cuánto era por persona?')).output,/1,150/)
+  assert.match((await talk('¿y cuánto era por persona?')).output,/1,450/)
 })
 
 test('indirect questions are not promises, marketing advice or CRM notes',async()=>{
@@ -437,4 +444,72 @@ test('English follow-ups, new trips and unrelated questions do not inherit old a
   await talk('empezar de nuevo')
   assert.match((await talk('fotos?')).output,/fondeado/)
   assert.match((await talk('¿Quién se queda en el yate con nosotros?')).output,/tripulación/)
+})
+
+test('public rates use the same source with and without CRM credentials',async()=>{
+  const {publicFleet, publicQuote, galleryRate}=moduleAt('lib/bw-prices')
+  assert.equal(publicFleet.length,28)
+  assert.equal(new Set(publicFleet.map(v=>v.code)).size,28)
+  assert.equal(publicFleet.reduce((n,v)=>n+Object.keys(v.rates).length,0),79)
+  for(const v of publicFleet){
+    assert.equal(galleryRate({name:v.title})?.code,v.code)
+    assert.equal(publicQuote(v,v.max+1,6),null)
+    assert.equal(publicQuote(v,0,6),null)
+    assert.equal(publicQuote(v,2.5,6),null)
+    assert.equal(publicQuote(v,1,7),null)
+    for(const [h,amount] of Object.entries(v.rates)){
+      for(const n of [1,v.included,v.max]){
+        const q=publicQuote(v,n,Number(h))
+        assert.equal(q.rent,amount)
+        assert.equal(q.dock,n*v.dockFee)
+        assert.equal(q.extras,Math.max(0,n-v.included)*v.extraFee)
+        assert.equal(q.total,v.currency==='USD'?null:q.rent+q.dock+q.extras)
+      }
+    }
+  }
+  for(const name of ['Miami Mistress','Azimut','Sunseeker san remo','Ziba','Hércules']){
+    assert.equal(galleryRate({name}),undefined)
+  }
+  assert.equal(galleryRate({name:'Belleza',size:'60Ft'}),undefined)
+  assert.equal(galleryRate({name:'Golden Sun Azimut',size:'58Ft'}).code,'golden')
+  assert.equal(galleryRate({name:'Pershing 5x Principe',size:'56Ft'}).code,'principe')
+  environment.BW_SUPABASE_SECRET='mock'
+  for (const [msg,expected] of [
+    ['Príncipe para 12 personas 6 horas',/45,400.*muelle .*2,400.*extras .*3,000/s],
+    ['Comaye para 12 personas 6 horas',/25,400.*muelle .*2,400/s],
+    ['Belleza para 12 personas 6 horas',/49,400/],
+    ['Vive para 18 personas 6 horas',/84,600/],
+    ['V&V para 16 personas 6 horas',/125,200/],
+    ['Atlantido para 12 personas 6 horas',/37,000/],
+    ['Beluga para 12 personas 4 horas',/confirmar la tarifa/],
+    ['Ziba para 12 personas 6 horas',/confirmar la tarifa/],
+    ['Privacy para 21 personas 6 horas',/6,000 USD.*5,250 MXN.*2,000 MXN/],
+    ['Viva la Vida for 10 guests 6 hours',/11,250 USD.*2,500 MXN/],
+    ['Ave Stella Maris para 10 personas 4 horas',/2,500 USD.*2,500 MXN/],
+  ]) assert.match((await respond(msg,'x','web',{})).output,expected,msg)
+})
+
+test('Mar returns each public duration and currency by boat name',async()=>{
+  const privacy=await respond('Do we have privacy on the boat for 10 guests?', 'TEST', 'web', {})
+  assert.notEqual(privacy.context.yacht,'privacy')
+  assert.doesNotMatch(privacy.output,/USD/)
+  const {publicFleet, publicQuote}=moduleAt('lib/bw-prices')
+  const money=value=>'$'+value.toLocaleString('en-US')
+  for(const v of publicFleet){
+    for(const h of [4,6,8]){
+      const msg=`Precio del yate ${v.title} para ${v.included} personas por ${h} horas`
+      const {output, context}=await respond(msg,'TEST','web',{})
+      assert.equal(context.yacht,v.code,msg)
+      const q=publicQuote(v,v.included,h)
+      if(!q){
+        assert.match(output,/confirmar la tarifa/,msg)
+        assert.doesNotMatch(output,/\$/)
+        continue
+      }
+      assert.ok(output.includes(money(q.rent)),msg+' '+output)
+      assert.ok(output.includes(money(q.dock)),msg+' '+output)
+      if(q.total!==null) assert.ok(output.includes(money(q.total)+' MXN'),msg)
+      else assert.ok(output.includes(money(q.rent)+' USD'),msg)
+    }
+  }
 })

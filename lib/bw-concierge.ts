@@ -1,49 +1,55 @@
 import { SITE_WHATSAPP_LABEL } from './site'
 import { fleetIntent, ordinal } from './bw-fleet-intent'
 import { privacyReply } from './bw-privacy'
-import { type Channel, db, writeKey } from './bw-server'
+import { type Channel } from './bw-server'
 import { conversation, preferences, type Preferences } from './bw-mar'
+import { publicFleet, publicQuote, type Vessel } from './bw-prices'
 
-// Referencias comprobadas en diciembre de 2026. No ofrecer una reserva ni un horario.
-// En producción con credencial se respeta la respuesta de la RPC, incluso sin tarifa.
-const fleet = [
-  [
-    'hercules',
-    'Hércules',
-    /hercules/,
-    12,
-    12,
-    { 4: 10000, 6: 12000, 8: 14000 },
-  ],
-  ['mavie', 'Mavie 45ft', /mavie/, 15, 15, { 4: 10000, 6: 12000 }],
-  [
-    'belleza',
-    'Belleza 65ft',
-    /belleza|fairline/,
-    20,
-    25,
-    { 6: 38000, 8: 48000 },
-  ],
-  ['vive', 'Vive 80ft', /\bvive\b/, 15, 20, { 6: 60000, 7: 70000, 8: 80000 }],
-  [
-    'vv',
-    'V&V Azimut 95ft',
-    /azimut|v\s*&\s*v|\bvv\b/,
-    14,
-    14,
-    { 6: 96000, 7: 112000, 8: 128000 },
-  ],
-  [
-    'principe',
-    'Príncipe Kantenah',
-    /principe|kantenah|pershing/,
-    9,
-    13,
-    { 4: 24000, 5: 30000, 6: 36000, 8: 48000 },
-  ],
-  ['seafari', 'Seafari 50ft', /seafari/, 15, 15, {}],
-] as const
-type Vessel = (typeof fleet)[number]
+// No ofrecer tarifas antiguas si el nombre está en la galería pero falta en el tarifario.
+const pendingRates: Array<[string, string, RegExp, number?]> = [
+  ['hercules', 'Hércules', /\bhercules\b/, 12],
+  ['ziba', 'Ziba', /\bziba\b/],
+  ['atenea', 'Atenea', /\batenea\b/],
+  ['calypso', 'Calypso', /\bcalypso\b/],
+  ['miami', 'Miami Mistress', /\bmiami(?: mistress)?\b/],
+  ['dolce', 'Dolce Far Niente', /\bdolce(?: far niente)?\b/],
+  ['necessity', 'Necessity', /\bnecessity\b/],
+  ['island', 'Island Gypsy', /\bisland gypsy\b/],
+  ['sanremo', 'San Remo', /\bsan ?remo\b/],
+]
+const fleet: Vessel[] = [
+  ...publicFleet,
+  ...pendingRates.map(([code, title, pattern, max]) => ({
+    code,
+    title,
+    pattern,
+    max: max ?? 0,
+    included: 0,
+    feet: 0,
+    dockFee: 0,
+    extraFee: 0,
+    currency: 'MXN' as const,
+    rates: {},
+  })),
+]
+
+function vesselIn(input: string) {
+  // "Privacy" can also be a question about discretion aboard a different yacht.
+  const privacyYacht =
+    /\b(?:azimut|yate|barco|precio(?: del?)?|cotizar?)\s+privacy\b|\bprivacy\s+(?:84|para \d|price|rate|cotizacion|precio|por \d)|^privacy for \d+ (?:guests|people)\b|(?:^|the )yacht privacy (?:for|at|84)\b/.test(input)
+  const explicit =
+    /\b(yate|barco|boat|yacht|renta|charter|personas?|pasajeros?|guests?|pax|horas?|hours?|precio|tarifa|price|quote|cotiza\w*|ft)\b/.test(
+      input,
+    )
+  return fleet.find(
+    (f) =>
+      f.pattern.test(input) &&
+      (f.code !== 'privacy' || privacyYacht) &&
+      (explicit ||
+        !['ca', 'privacy', 'mia', 'pressure', 'bella'].includes(f.code) ||
+        (f.code !== 'privacy' && input.trim() === f.code)),
+  )
+}
 type Context = Preferences & {
   listed?: string[]
   seen?: string[]
@@ -59,7 +65,7 @@ const codes = (values: unknown): string[] =>
         ...new Set(
           values
             .slice(0, fleet.length)
-            .filter((x) => fleet.some((v) => v[0] === x)),
+            .filter((x) => fleet.some((v) => v.code === x)),
         ),
       ]
     : []
@@ -124,9 +130,10 @@ export function parse(m: string, context: unknown, locale?: string) {
     new RegExp('\\b(' + Object.keys(nums).join('|') + ')\\b', 'g'),
     (n) => nums[n],
   )
+  const requested = vesselIn(value)
   const english =
     /\b(discretion|discreet|privacy|confidential|just us|who else|captain|do you|does anyone|will anyone|cameras?|photos?|recorded|on board)\b/.test(
-      input,
+      requested?.code === 'privacy' ? input.replace(/\bprivacy\b/g, '') : input,
     ) ||
     /\b(advisor|how do i|phone number|call me|follow up|contact|someone|help me|boats|yachts|what else|another one|other options|people|guests|hours|quote|price|how much|hello|hi|yachts for|can i|can we|please|adults|booking|available|availability|private|what|where|recommend|birthday|thank you|thanks|crew|music|family|swim|drinks?|smoke|smoking|vaping|bathrooms?|restrooms?|how are you)\b/.test(
       value,
@@ -170,15 +177,14 @@ export function parse(m: string, context: unknown, locale?: string) {
       ? bare
       : undefined)
   const listed = codes(prev.listed)
-  const chosen =
-    fleet.find((f) => f[2].test(value))?.[0] ?? ordinal(value, listed)
+  const chosen = requested?.code ?? ordinal(value, listed)
   const yacht =
     chosen ??
     (/\b(otros yates|otras|opciones|options|all yachts|alternativas|mas barato|mas economico|cheaper)\b/.test(
       value,
     )
       ? undefined
-      : fleet.find((f) => f[0] === prev.yacht)?.[0])
+      : fleet.find((f) => f.code === prev.yacht)?.code)
   const budget = value.match(
     /(?:presupuesto(?: de)?|budget(?: of)?|hasta|under|maximo)\s*\$?\s*([\d,]+)\s*(mil|k)?\b(?!\s*(?:personas?|pasajeros?|horas?|pax|people|guests?|hours?)\b)/,
   )
@@ -189,7 +195,7 @@ export function parse(m: string, context: unknown, locale?: string) {
     ...preferences(input, prev),
     listed,
     seen: codes(prev.seen),
-    focus: chosen ?? fleet.find((f) => f[0] === prev.focus)?.[0],
+    focus: chosen ?? fleet.find((f) => f.code === prev.focus)?.code,
     language,
     yacht,
     guests: guestToken === undefined ? clean(prev.guests) : clean(+guestToken),
@@ -207,7 +213,7 @@ export function parse(m: string, context: unknown, locale?: string) {
 export function requestNotes(ctx: unknown) {
   const q = parse('', ctx)
   return [
-    fleet.find((f) => f[0] === (q.yacht || q.focus))?.[1],
+    fleet.find((f) => f.code === (q.yacht || q.focus))?.title,
     q.occasion &&
       {
         birthday: 'Cumpleaños',
@@ -230,8 +236,8 @@ export function requestNotes(ctx: unknown) {
 function whatsappDraft(context: Context) {
   const en = context.language === 'en'
   const vessel = fleet.find(
-    (f) => f[0] === (context.yacht || context.focus),
-  )?.[1]
+    (f) => f.code === (context.yacht || context.focus),
+  )?.title
   const details = [
     vessel,
     context.guests && context.guests + (en ? ' guests' : ' personas'),
@@ -261,59 +267,6 @@ function whatsappDraft(context: Context) {
   return details ? greeting + '\n' + details : greeting
 }
 
-async function price(v: Vessel, p: number, h: number) {
-  const [code, title, , included, max, byHour] = v
-  if (p > max) return null
-  let rent = (byHour as Record<number, number>)[h]
-  let dock = code === 'principe' ? 1500 : p * 150
-  let extras =
-    1500 *
-    Math.max(0, code === 'principe' ? Number(p > included) : p - included)
-  let total = rent + dock + extras
-  if (writeKey()) {
-    const rows = await db('rpc/bw_cotizar_zeilor_30', {
-      p_yate: code,
-      p_pasajeros: p,
-      p_horas: h,
-    })
-    if (!Array.isArray(rows) || rows.length !== 1) return null
-    const r = rows[0]
-    if (
-      r?.estado !== 'cotizable' ||
-      r.codigo !== code ||
-      r.horas !== h ||
-      r.pasajeros !== p
-    )
-      return null
-    const amounts = [r.renta_mxn, r.muelle_mxn, r.extras_mxn, r.total_mxn]
-    if (
-      !amounts.every(
-        (x) =>
-          /^\d+(\.\d{1,2})?$/.test(String(x)) &&
-          Number.isSafeInteger(Math.round(100 * Number(x))),
-      )
-    )
-      return null
-    ;[rent, dock, extras, total] = amounts.map(Number)
-  } else if (!rent || Date.now() > Date.parse('2027-01-31T23:59:59-05:00'))
-    return null
-  if (
-    !rent ||
-    total <= 0 ||
-    Math.round((rent + dock + extras) * 100) !== Math.round(total * 100)
-  )
-    return null
-  return {
-    code,
-    title,
-    rent,
-    dock,
-    extras,
-    total,
-    approval: p > included && code !== 'principe',
-  }
-}
-
 export async function respond(
   message: string,
   _id: string,
@@ -326,7 +279,10 @@ export async function respond(
 
   const { guests: p, language, budget } = context
   const earlier = parse('', prev, locale)
-  const privacy = privacyReply(input, earlier.topic)
+  const privacy =
+    vesselIn(input)?.code === 'privacy'
+      ? undefined
+      : privacyReply(input, earlier.topic)
   if (privacy && privacy[0] !== 'private') {
     // Keep private asides out of the event description sent to CRM and WhatsApp.
     context.occasion = earlier.occasion
@@ -514,11 +470,11 @@ export async function respond(
     context.seen = fleet
       .filter(
         (v) =>
-          exclude.has(v[0]) ||
-          list.includes(v[0]) ||
-          (selecting && earlier.seen?.includes(v[0])),
+          exclude.has(v.code) ||
+          list.includes(v.code) ||
+          (selecting && earlier.seen?.includes(v.code)),
       )
-      .map((v) => v[0])
+      .map((v) => v.code)
   }
   if (other || browse) {
     delete context.focus
@@ -587,23 +543,25 @@ export async function respond(
   if (info.topic === 'book') return out(info.text + ' ' + follow, 'book')
   const offerList =
     acceptSix && earlier.listed?.length ? earlier.listed : undefined
-  const eligible = fleet.filter((v) => (!p || p <= v[4]) && !exclude.has(v[0]))
+  const eligible = publicFleet.filter(
+    (v) => (!p || p <= v.max) && !exclude.has(v.code),
+  )
   const listBoats = (boats: readonly Vessel[]) => {
     const page = boats.slice(0, 3)
-    remember(page.map((v) => v[0]))
-    context.focus = page.length === 1 ? page[0][0] : undefined
+    remember(page.map((v) => v.code))
+    context.focus = page.length === 1 ? page[0].code : undefined
     return page
       .map(
         (v) =>
-          v[1] +
+          v.title +
           say(
-            ' · hasta ' + v[3] + ' personas en tarifa base',
-            ' · up to ' + v[3] + ' guests at the base rate',
+            ' · hasta ' + v.included + ' personas en tarifa base',
+            ' · up to ' + v.included + ' guests at the base rate',
           ) +
-          (v[3] !== v[4]
+          (v.included !== v.max
             ? say(
-                ', hasta ' + v[4] + ' con cargo extra y confirmación',
-                ', up to ' + v[4] + ' with approval and extra fees',
+                ', hasta ' + v.max + ' con cargo extra y confirmación',
+                ', up to ' + v.max + ' with approval and extra fees',
               )
             : ''),
       )
@@ -614,7 +572,7 @@ export async function respond(
     'Availability needs confirmation.',
   )
   if (browse && !eligible.length) {
-    if (p && p > Math.max(...fleet.map((v) => v[4])))
+    if (p && p > Math.max(...fleet.map((v) => v.max)))
       return out(
         say(
           'Para ' +
@@ -713,8 +671,27 @@ export async function respond(
     yes &&
     ['compare', 'quote', 'hours', 'recommend'].includes(context.topic || '')
   )
-  const focus = fleet.find((f) => f[0] === (yacht || context.focus))
+  const focus = fleet.find((f) => f.code === (yacht || context.focus))
   const named = !!(inputData.yacht || picked)
+  if (
+    focus &&
+    !focus.dockFee &&
+    (named || numeric || askPrice || followQuote) &&
+    (!p || !focus.max || p <= focus.max)
+  ) {
+    remember([focus.code])
+    return out(
+      say(
+        'Para el ' +
+          focus.title +
+          ' necesito confirmar la tarifa con el equipo. ¿Te muestro otros yates?',
+        'I need to check the rate for ' +
+          focus.title +
+          '. Would you like to see other yachts?',
+      ),
+      'unpriced',
+    )
+  }
   if (
     focus &&
     /\b(cupo|capacidad|caben|capacity|how many)\b/.test(input) &&
@@ -724,23 +701,23 @@ export async function respond(
     return out(
       say(
         'La tarifa base del ' +
-          focus[1] +
+          focus.title +
           ' cubre hasta ' +
-          focus[3] +
+          focus.included +
           ' personas.' +
-          (focus[3] < focus[4]
+          (focus.included < focus.max
             ? ' Con cargo adicional y previa confirmación se puede revisar un máximo de ' +
-              focus[4] +
+              focus.max +
               '.'
             : ''),
         'The base rate for ' +
-          focus[1] +
+          focus.title +
           ' covers up to ' +
-          focus[3] +
+          focus.included +
           ' guests.' +
-          (focus[3] < focus[4]
+          (focus.included < focus.max
             ? ' With an extra fee and confirmation the limit is ' +
-              focus[4] +
+              focus.max +
               '.'
             : ''),
       ),
@@ -756,18 +733,18 @@ export async function respond(
   )
   if (!booking) {
     if (/\b(muelle|dock fee)\b/.test(input)) {
-      if (p && focus)
+      if (p && focus?.dockFee)
         return out(
           say(
             'Para ' +
               p +
               ' personas en el ' +
-              focus[1] +
+              focus.title +
               ', el muelle va dentro del total que te cotizo.',
             'For ' +
               p +
               ' aboard ' +
-              focus[1] +
+              focus.title +
               ', the dock fee is included in my quote.',
           ),
           'dock',
@@ -824,10 +801,10 @@ export async function respond(
       return out(
         say(
           '¡Va, el ' +
-            focus[1] +
+            focus.title +
             '! ¿Cuántas personas irían para calcular el precio con muelle?',
           'Great, ' +
-            focus[1] +
+            focus.title +
             '! How many guests should I include in the quote?',
         ),
         'guests',
@@ -850,19 +827,19 @@ export async function respond(
       'guests',
     )
   }
-  if (yacht && focus && p > focus[4])
+  if (yacht && focus && p > focus.max)
     return out(
       say(
         'El ' +
-          focus[1] +
+          focus.title +
           ' tiene cupo máximo de ' +
-          focus[4] +
+          focus.max +
           ' personas. Para ' +
           p +
           ' prefiero buscar otra opción donde vayan juntos. ¿Te muestro alternativas?',
-        focus[1] +
+        focus.title +
           ' has a maximum capacity of ' +
-          focus[4] +
+          focus.max +
           '. Would you like alternatives for ' +
           p +
           '?',
@@ -911,18 +888,52 @@ export async function respond(
       : undefined)
   const options = fleet.filter(
     (f) =>
-      (!only || f[0] === only) &&
-      !exclude.has(f[0]) &&
-      (!offerList || offerList.includes(f[0])),
+      (!only || f.code === only) &&
+      !exclude.has(f.code) &&
+      (!offerList || offerList.includes(f.code)),
   )
-  const settled = await Promise.allSettled(options.map((v) => price(v, p, h)))
-  const quotes = settled
-    .flatMap((r) => (r.status === 'fulfilled' && r.value ? [r.value] : []))
+  const priced = options.flatMap((v) => {
+    const result = publicQuote(v, p, h)
+    return result ? [result] : []
+  })
+  const usd = priced.find((q) => q.currency === 'USD')
+  if (usd && (only || !priced.some((q) => q.currency === 'MXN'))) {
+    context.focus = usd.code
+    remember([usd.code])
+    return out(
+      usd.title +
+        ' · ' +
+        h +
+        ' h · ' +
+        p +
+        say(' personas', ' guests') +
+        '\n' +
+        say('Renta ', 'Charter ') +
+        format(usd.rent) +
+        ' USD' +
+        say(' + muelle ', ' + dock ') +
+        format(usd.dock) +
+        ' MXN' +
+        (usd.extras ? ' + extras ' + format(usd.extras) + ' MXN' : '') +
+        say(
+          '. El horario y el cupo adicional quedan por confirmar.',
+          '. Availability and any extra guests require confirmation.',
+        ),
+      'priced',
+    )
+  }
+  const quotes = priced
+    .flatMap((q) => (q.total === null ? [] : [{ ...q, total: q.total }]))
     .sort((a, b) => a.total - b.total)
+  // Conservar la sugerencia de Belleza para grupos de 16 a 20 cuando se pide consejo.
+  if (recommend && p >= 16 && p <= 20 && !/barat|economic|cheap/.test(input))
+    quotes.sort(
+      (a, b) => Number(b.code === 'belleza') - Number(a.code === 'belleza'),
+    )
   const valid = quotes.filter((x) => !budget || x.total <= budget)
   if (!valid.length) {
     if (!quotes.length && browse && eligible.length) {
-      const six = h !== 6 && eligible.slice(0, 3).some((v) => 6 in v[5])
+      const six = h !== 6 && eligible.slice(0, 3).some((v) => 6 in v.rates)
       const note = six
         ? say(
             '¿Quieres que revise el precio por 6 horas?',
@@ -952,12 +963,12 @@ export async function respond(
         six ? 'sixhours' : 'fleetinfo',
       )
     }
-    if (!quotes.length && only && focus && p <= focus[4]) {
+    if (!quotes.length && only && focus && p <= focus.max) {
       remember([only])
       return out(
         say(
           'Para el ' +
-            focus[1] +
+            focus.title +
             ' necesito confirmar la tarifa de ' +
             h +
             ' horas. ¿Te muestro otros yates para ' +
@@ -966,7 +977,7 @@ export async function respond(
           'I need to check the ' +
             h +
             '-hour rate for ' +
-            focus[1] +
+            focus.title +
             '. Would you like other yachts for ' +
             p +
             ' guests, including dock fees?',
@@ -974,7 +985,7 @@ export async function respond(
         'unpriced',
       )
     }
-    const msg = options.every((v) => p > v[4])
+    const msg = options.every((v) => p > v.max)
       ? say(
           'Para ' +
             p +

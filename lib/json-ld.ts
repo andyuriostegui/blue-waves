@@ -1,4 +1,4 @@
-import { galleryRate } from './bw-prices'
+import { galleryRate, galleryCapacity } from './bw-prices'
 import {
   EXPERIENCIAS_OG_IMAGE,
   EXPERIENCIAS_PATH,
@@ -193,7 +193,7 @@ export function yachtProductJsonLd(
   const available = yacht.available !== false
   const rating = averageRating(reviews)
   const size = yacht.size?.trim()
-  const capacity = yacht.capacity
+  const capacity = galleryCapacity(yacht)
   const description =
     yacht.description?.replace(/\s+/g, ' ').trim() ||
     yachtFallbackDescription(locale, yacht.name.trim())

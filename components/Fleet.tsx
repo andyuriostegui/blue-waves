@@ -4,7 +4,8 @@ import Image from "next/image";
 import Link from "next/link";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Ruler, Users, Wind, Anchor, Maximize2, Loader2, ChevronLeft, ChevronRight } from "lucide-react";
-import { galleryRate } from "@/lib/bw-prices";
+import { galleryRate, galleryCapacity } from "@/lib/bw-prices";
+import YachtRates from "@/components/YachtRates";
 import { useI18n } from "@/components/LocaleProvider";
 import { localizePath } from "@/lib/i18n/config";
 import { getYachtSlug, type Yacht } from "@/lib/yachts";
@@ -20,7 +21,7 @@ export default function Fleet({
 }) {
   const { dict, locale } = useI18n();
   const [selectedYacht, setSelectedYacht] = useState<Yacht | null>(null);
-  const rate = selectedYacht && galleryRate(selectedYacht);
+  const capacity = selectedYacht && galleryCapacity(selectedYacht);
   const [currentImageIndex, setCurrentImageIndex] = useState(0);
   const [isZoomed, setIsZoomed] = useState(false);
 
@@ -288,22 +289,7 @@ export default function Fleet({
                     <h2 className="font-serif text-3xl md:text-5xl italic text-[#0A192F] mt-2 mb-4 md:mb-6 leading-tight">{selectedYacht.name}</h2>
                     <div className="h-1 w-12 bg-blue-600 mb-6 md:mb-8" />
                   </div>
-                  {rate ? (
-                    <div className="space-y-1 text-sm text-[#0A192F]">
-                      <p className="font-semibold">{locale === "es" ? "Renta base" : "Base charter"} · {rate.currency}</p>
-                      <p>{Object.entries(rate.rates).map(([h, price]) =>
-                        h + " h $" + price?.toLocaleString("en-US")
-                      ).join(" · ")}</p>
-                      <p>{locale === "es"
-                        ? `Hasta ${rate.included} personas. Se suman ${rate.dockFee} MXN de muelle por persona.`
-                        : `Up to ${rate.included} guests. Add ${rate.dockFee} MXN per guest for dock fees.`}</p>
-                      {rate.max > rate.included && <p>{locale === "es"
-                        ? `Pasajero extra ${rate.extraFee.toLocaleString("en-US")} MXN. Máximo ${rate.max}, sujeto a confirmación.`
-                        : `Each extra guest is ${rate.extraFee.toLocaleString("en-US")} MXN. Up to ${rate.max}, subject to approval.`}</p>}
-                    </div>
-                  ) : (
-                    <p className="text-sm text-zinc-600">{locale === "es" ? "Tarifa por confirmar" : "Rate pending confirmation"}</p>
-                  )}
+                  <YachtRates yacht={selectedYacht} locale={locale} />
                   <div className="max-h-[120px] md:max-h-[300px] overflow-y-auto pr-2">
                     <p className="text-zinc-600 font-light leading-relaxed text-sm md:text-base whitespace-pre-line">
                       {selectedYacht.description}
@@ -313,7 +299,7 @@ export default function Fleet({
                     <SpecItem label={dict.fleet.length} value={selectedYacht.size ?? '—'} icon={<Ruler size={16} />} />
                     <SpecItem
                       label={dict.fleet.capacity}
-                      value={`${selectedYacht.capacity ?? '—'} ${selectedYacht.capacity === 1 ? dict.fleet.guest : dict.fleet.guests}`}
+                      value={capacity ? `${capacity} ${capacity === 1 ? dict.fleet.guest : dict.fleet.guests}` : (locale === 'es' ? 'Por confirmar' : 'To confirm')}
                       icon={<Users size={16} />}
                     />
                     <SpecItem

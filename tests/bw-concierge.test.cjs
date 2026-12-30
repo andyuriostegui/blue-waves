@@ -140,6 +140,69 @@ function dialogue(locale='es'){
     return result
   }
 }
+test('Mar recalculates dock, extra fees and capacity on relative changes through the web route',async()=>{
+  const {requestNotes}=moduleAt('lib/bw-concierge')
+  let context
+  const sessionId=randomUUID()
+  const talk=async message=>{
+    const res=await chat.POST(request({sessionId,message,context,locale:'es'}))
+    assert.equal(res.status,200)
+    const result=await res.json()
+    context=result.context
+    return result
+  }
+  assert.match((await talk('Belleza para veinte personas por seis horas')).output,/51,000/)
+  const less=await talk('¿Y si vamos 3 menos?')
+  assert.match(less.output,/17 personas por 6 horas.*50,400.*muelle \$3,400/s)
+  assert.match(less.whatsappDraft,/Belleza 65ft · 17 personas · 6 horas/)
+  assert.match(requestNotes(less.context),/17 pax · 6 h/)
+  assert.match((await talk('se suman cinco más')).output,/22 personas.*55,400.*4,400.*4,000.*confirmación/s)
+  assert.match((await talk('¿y por 8 horas?')).output,/67,400/)
+  const over=await talk('se agregan 4 personas')
+  assert.match(over.output,/máximo de 25.*26/)
+  assert.doesNotMatch(over.output,/\$/)
+  assert.match((await talk('se bajan dos')).output,/24 personas por 8 horas/)
+})
+test('Mar counts families once and keeps ages distinct from headcount',async()=>{
+  for(const group of [
+    'diez adultos y dos niños', '2 niñas + 10 adultos', '10 adultos y 2 niños de 5 y 8 años',
+    '12 en total, 10 adultos y 2 niños', '10 adultos, un niño y una niña',
+  ]){
+    const q=await dialogue()('Belleza 6 horas para '+group)
+    assert.equal(q.context.guests,12,group)
+    assert.match(q.output,/49,400.*muelle \$2,400/s,group)
+  }
+  const talk=dialogue('en')
+  assert.match((await talk('Belleza for 10 adults and 2 kids, six hours')).output,/12 guests.*49,400/s)
+  assert.match((await talk('two more guests')).output,/14 guests.*49,800/s)
+  assert.match((await talk('one fewer guest')).output,/13 guests.*49,600/s)
+  assert.equal((await talk('Can kids come?')).context.topic,'kids')
+  const ages=await talk('5 and 8')
+  assert.equal(ages.context.guests,13)
+  assert.equal(ages.context.topic,'plan')
+})
+test('Changes to duration and group preserve a single recommendation',async()=>{
+  const talk=dialogue()
+  await talk('somos 20')
+  assert.match((await talk('qué me recomiendas?')).output,/Belleza.*51,000/s)
+  const changed=await talk('¿Y si somos tres menos por 8 horas?')
+  assert.match(changed.output,/17 personas por 8 horas.*Belleza.*62,400/s)
+  assert.match((await talk('se suman 2')).output,/19 personas por 8 horas.*Belleza.*62,800/s)
+})
+test('Unclear and invalid changes ask for a total without reusing the previous group',async()=>{
+  const talk=dialogue()
+  assert.equal((await talk('se suman 2 personas')).context.topic,'guests')
+  await talk('Belleza para 12 personas por 6 horas')
+  for(const msg of ['somos 12 menos','14 en total, 10 adultos y 2 niños','10 adultos y niños']){
+    const r=await talk(msg)
+    assert.equal(r.context.guests,undefined,msg)
+    assert.match(r.output,/en total/,msg)
+    assert.doesNotMatch(r.output+r.whatsappDraft,/\$|12 personas/,msg)
+    assert.match((await talk('12')).output,/49,400/)
+  }
+  assert.equal((await talk('¿y si llevamos 2 bebidas más?')).context.guests,12)
+  assert.equal((await talk('empezar de nuevo')).context.guests,undefined)
+})
 test('Mar recommends instead of looping and remembers the group and yacht across questions',async()=>{
   const talk=dialogue()
   await talk('Cotizar un yate')
@@ -489,6 +552,24 @@ test('public rates use the same source with and without CRM credentials',async()
   ]) assert.match((await respond(msg,'x','web',{})).output,expected,msg)
 })
 
+test('Base rates are available before giving group size, and a conflicting size needs confirmation',async()=>{
+  const talk=dialogue()
+  const first=await talk('¿Cuánto cuesta el Seafari por 6 horas?')
+  assert.match(first.output,/6 h · \$18,000 MXN.*\$200 MXN de muelle/s)
+  assert.equal(first.context.guests,undefined)
+  assert.match((await talk('12')).output,/20,400/)
+  const costs=await dialogue()('Precios de Belleza')
+  assert.match(costs.output,/42,000.*47,000.*59,000/s)
+  const wrong=await dialogue()('Precio de Belleza 60ft para 12 personas 6 horas')
+  assert.match(wrong.output,/65ft.*60 pies.*confirmar/)
+  assert.doesNotMatch(wrong.output,/\$/)
+  assert.doesNotMatch(wrong.whatsappDraft,/65ft/)
+  assert.match((await dialogue()('precio del Azimut para 10 personas 6 horas')).output,/confirmar la tarifa/)
+  const {galleryCapacity}=moduleAt('lib/bw-prices')
+  assert.equal(galleryCapacity({name:'Seafari',size:'50ft',capacity:'4'}),undefined)
+  assert.equal(galleryCapacity({name:'Seafari',size:'50ft',capacity:'15'}),15)
+  assert.equal(galleryCapacity({name:'Belleza',size:'60ft',capacity:15}),15)
+})
 test('Mar returns each public duration and currency by boat name',async()=>{
   const privacy=await respond('Do we have privacy on the boat for 10 guests?', 'TEST', 'web', {})
   assert.notEqual(privacy.context.yacht,'privacy')

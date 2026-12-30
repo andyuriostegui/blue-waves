@@ -16,6 +16,7 @@ const pendingRates: Array<[string, string, RegExp, number?]> = [
   ['necessity', 'Necessity', /\bnecessity\b/],
   ['island', 'Island Gypsy', /\bisland gypsy\b/],
   ['sanremo', 'San Remo', /\bsan ?remo\b/],
+  ['azimut', 'Azimut', /\bazimut\b/],
 ]
 const fleet: Vessel[] = [
   ...publicFleet,
@@ -73,7 +74,65 @@ const format = (p: number) =>
   '$' + p.toLocaleString('en-US', { maximumFractionDigits: 2 })
 const folded = (m: string) =>
   m.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
+
+// Only apply a relative change to an established group. Keep hours, ages and
+// budgets out of the calculation, even if the message contains "más" or "menos".
+function groupUpdate(value: string, previous?: number) {
+  const text = value
+    .trim()
+    .replace(/^[¿?¡! ]+|[?!. ]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .replace(/\b(?:un|una|uno|one)\b/g, '1')
+  const change = text
+    .replace(/^(?:y |and )?(?:si |what if )?/, '')
+    .replace(/(?: porfa| por favor| please)$/, '')
+    .replace(/,? (?:y |and )?(?:por |para |for )?\d{1,3} ?(?:horas?|hours?|h|hrs?)$/, '')
+  const joined = change.match(
+    /^(se suman?|se agregan?|se unen?|se bajan?|se salen?|suma|quita|agrega|add|remove) (\d{1,3})(?: (?:personas?|pasajeros?|pax|guests?|people))?(?: mas)?$/,
+  )
+  const relative = change.match(
+    /^(?:(?:somos|seremos|vamos|iremos|fueramos|we are|we have) )?(\d{1,3})(?: (?:personas?|pasajeros?|pax|guests?|people))? (mas|menos|more|fewer|less)(?: (?:personas?|pasajeros?|pax|guests?|people))?$/,
+  )
+  if (joined || relative) {
+    if (!previous) return { guests: undefined }
+    const delta = Number(joined?.[2] ?? relative?.[1])
+    const subtract = /^(se bajan?|se salen?|quita|remove|menos|fewer|less)$/.test(
+      joined?.[1] ?? relative?.[2] ?? '',
+    )
+    return { guests: previous + (subtract ? -delta : delta) }
+  }
+
+  // Sum only explicit, connected subgroups. Never add a stated total twice.
+  const parts = [
+    ...text.matchAll(
+      /\b(?:(\d+)\s*)?(adult[oa]s?|adults?|nin[oa]s?|menores|peques?|bebes?|kids?|child(?:ren)?|bab(?:y|ies))\b/g,
+    ),
+  ]
+  if (
+    !parts.some((m) => m[1] && m[2].startsWith('adult')) ||
+    !parts.some((m) => !m[2].startsWith('adult'))
+  )
+    return
+  const complete = parts.every((m, i) => {
+    if (!m[1]) return false
+    if (!i) return true
+    const prior = parts[i - 1]
+    const between = text.slice(prior.index + prior[0].length, m.index).trim()
+    return /^(?:,|,? ?(?:y|mas|con|and|plus|\+))$/.test(between)
+  })
+  if (!complete) return { guests: undefined }
+  const sum = parts.reduce((n, m) => n + Number(m[1]), 0)
+  const total = text.match(
+    /\b(\d+)\s*(?:personas?|pasajeros?|pax|guests?|people|en total|in total|total)\b/,
+  )
+  return { guests: total && Number(total[1]) !== sum ? undefined : sum }
+}
+
 export function parse(m: string, context: unknown, locale?: string) {
+  return parseTurn(m, context, locale).context
+}
+
+function parseTurn(m: string, context: unknown, locale?: string) {
   const input = folded(m)
   const reset =
     /\b(empezar de nuevo|reiniciar|otro viaje|start over|new trip)\b/.test(
@@ -161,6 +220,7 @@ export function parse(m: string, context: unknown, locale?: string) {
     .match(
       /^[¿? ]*(?:y\s+)?(?:mejor |por |unas? |about |make it )?(\d{1,3})\s*(?:porfa|por favor|please)?[?!. ]*$/,
     )?.[1]
+  const group = groupUpdate(value, clean(prev.guests))
   const guestToken =
     value.match(
       /\b(\d+)\s*(?:personas?|pax|pasajeros?|guests?|people|adults?|adultos?|amigos?)\b/,
@@ -198,7 +258,11 @@ export function parse(m: string, context: unknown, locale?: string) {
     focus: chosen ?? fleet.find((f) => f.code === prev.focus)?.code,
     language,
     yacht,
-    guests: guestToken === undefined ? clean(prev.guests) : clean(+guestToken),
+    guests: group
+      ? clean(group.guests)
+      : guestToken === undefined
+        ? clean(prev.guests)
+        : clean(+guestToken),
     hours: duration === undefined ? clean(prev.hours) : clean(+duration),
     budget:
       typeof cap === 'number' &&
@@ -208,7 +272,7 @@ export function parse(m: string, context: unknown, locale?: string) {
         ? cap
         : undefined,
   }
-  return result
+  return { context: result, group }
 }
 export function requestNotes(ctx: unknown) {
   const q = parse('', ctx)
@@ -275,7 +339,7 @@ export async function respond(
   locale?: string,
 ) {
   const input = folded(message).trim()
-  const context = parse(message, prev, locale)
+  const { context, group } = parseTurn(message, prev, locale)
 
   const { guests: p, language, budget } = context
   const earlier = parse('', prev, locale)
@@ -480,7 +544,12 @@ export async function respond(
     delete context.focus
     delete context.yacht
   }
-  const { yacht } = context
+  // A change in headcount after a single suggestion refers to that boat too.
+  const yacht =
+    context.yacht ??
+    (group && earlier.listed?.length === 1 && earlier.listed[0] === context.focus
+      ? context.focus
+      : undefined)
   const recommend =
     other ||
     /recom[iée]\w*|recomen\w*|sugier\w*|suger\w*|aconsej\w*|recommend\w*|suggest\w*|no (?:lo )?se\b(?! nadar)|ni idea|que (?:me )?conviene|cual elegir|cual es mejor|tu (?:que|cual) (?:elegirias|escogerias|prefieres|recomendarias)|escoge|elige tu|not sure|which one/.test(
@@ -500,21 +569,16 @@ export async function respond(
       input,
     ) || unit
   const numeric = !!(
+    group ||
     inputData.hours ||
     inputData.guests ||
     /^[¿? ]*(?:y )?(?:\d+|seis|ocho|cuatro|six|eight)[?!. ]*$/.test(input)
   )
-  if (
-    /\b(ninos|menores|children|kids)\b/.test(input) &&
-    /\d+\s*(adultos?|adults?).*\d+|\d+\s*(ninos?|kids?|children).*\d+\s*(adultos?|adults?)/.test(
-      input,
-    )
-  ) {
-    delete context.guests
+  if (group && !p) {
     return out(
       say(
-        '¡Qué buen plan en familia! Para recomendarte un yate con espacio para todos, ¿cuántos son en total contando a los peques?',
-        'How many guests in total, including the children?',
+        'Para calcular bien el muelle, ¿cuántas personas van en total, contando a los peques?',
+        'How many people are coming in total, including any children? That way I can calculate the dock fee.',
       ),
       'guests',
     )
@@ -532,6 +596,7 @@ export async function respond(
     askPrice,
     recommend && !adviceOnly,
     privacy,
+    !!group,
   )
   const extraOnly =
     info.topic &&
@@ -650,7 +715,7 @@ export async function respond(
   }
   if (
     earlier.topic === 'kids' &&
-    /^\d{1,2}(?: y \d{1,2})?(?: anos)?$/.test(input.trim())
+    /^\d{1,2}(?: (?:y|and) \d{1,2})?(?: anos| years old)?$/.test(input.trim())
   )
     return out(
       say(
@@ -673,6 +738,18 @@ export async function respond(
   )
   const focus = fleet.find((f) => f.code === (yacht || context.focus))
   const named = !!(inputData.yacht || picked)
+  const requestedFeet = input.match(/\b(\d{2,3})\s*(?:ft|pies|feet)\b/)
+  if (focus?.feet && requestedFeet && Number(requestedFeet[1]) !== focus.feet) {
+    delete context.yacht
+    delete context.focus
+    return out(
+      say(
+        'Mi tarifa corresponde a ' + focus.title + '. Para la embarcación de ' + requestedFeet[1] + ' pies, el equipo debe confirmar el precio.',
+        'My rate is for ' + focus.title + '. The team needs to check the price for the ' + requestedFeet[1] + '-foot boat.',
+      ) + ' ' + follow,
+      'contact',
+    )
+  }
   if (
     focus &&
     !focus.dockFee &&
@@ -797,6 +874,28 @@ export async function respond(
   }
   const prefix = !browse && info.text ? info.text + '\n\n' : ''
   if (!p) {
+    if (focus?.dockFee && askPrice && !unit && !browse && !recommend) {
+      const rents = Object.entries(focus.rates)
+        .filter(([h]) => !context.hours || Number(h) === context.hours)
+        .map(([h, amount]) => h + ' h · ' + format(Number(amount)) + ' ' + focus.currency)
+      if (!rents.length)
+        return out(
+          say(
+            'Necesito confirmar la tarifa de ' + context.hours + ' horas para ' + focus.title + '. ¿Quieres ver otras opciones?',
+            'I need to confirm the ' + context.hours + '-hour rate for ' + focus.title + '. Want to see other options?',
+          ),
+          'unpriced',
+        )
+      return out(
+        prefix + focus.title + say(' · Renta base', ' · Base charter') +
+          '\n' + rents.join('\n') + '\n\n' +
+          say(
+            'La renta cubre hasta ' + focus.included + ' personas. Se suman ' + format(focus.dockFee) + ' MXN de muelle por persona. ¿Cuántos van para calcular el total?',
+            'The base rate covers up to ' + focus.included + ' guests. Add ' + format(focus.dockFee) + ' MXN per guest for the dock fee. How many are coming so I can give you the total?',
+          ),
+        'guests',
+      )
+    }
     if (picked && focus)
       return out(
         say(

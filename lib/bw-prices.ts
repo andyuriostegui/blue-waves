@@ -406,6 +406,15 @@ export function galleryRate(yacht: { name: string; size?: string | null }) {
   return rate
 }
 
+// Do not display legacy cabin counts as a passenger limit that contradicts the rate.
+export function galleryCapacity(yacht: { name: string; size?: string | null; capacity?: number | null }) {
+  const rate = galleryRate(yacht)
+  const capacity = Number(yacht.capacity)
+  if (!Number.isInteger(capacity) || capacity < 1) return
+  if (rate && (capacity < rate.included || capacity > rate.max)) return
+  return capacity
+}
+
 export function publicQuote(vessel: Vessel, guests: number, hours: number) {
   if (
     !Number.isSafeInteger(guests) ||

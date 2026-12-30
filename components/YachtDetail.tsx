@@ -6,6 +6,8 @@ import Link from 'next/link'
 import { Cormorant_Garamond, Inter } from 'next/font/google'
 import { Bath, BedDouble, ChevronLeft, ChevronRight, Ruler, Star, Users, X } from 'lucide-react'
 import LanguageSwitch from '@/components/LanguageSwitch'
+import YachtRates from '@/components/YachtRates'
+import { galleryCapacity } from '@/lib/bw-prices'
 import { useI18n } from '@/components/LocaleProvider'
 import { fill } from '@/lib/i18n'
 import { localizePath } from '@/lib/i18n/config'
@@ -102,6 +104,7 @@ export default function YachtDetail({
     summarizeYachtCopy(yacht.description) ||
     fill(dict.yacht.fallbackDescription, { name: yacht.name.trim() })
   const rating = averageRating(reviews)
+  const capacity = galleryCapacity(yacht)
 
   const goTo = useCallback(
     (index: number) => {
@@ -272,7 +275,10 @@ export default function YachtDetail({
               </p>
             ) : null}
 
-            <div className="mt-6 grid grid-cols-2 gap-x-4 gap-y-5 border-t border-zinc-200/80 pt-5 lg:mt-8 lg:gap-x-5 lg:gap-y-6 lg:pt-7">
+            <div className="mt-6">
+              <YachtRates yacht={yacht} locale={locale} />
+            </div>
+            <div className="grid grid-cols-2 gap-x-4 gap-y-5 pt-5 lg:gap-x-5 lg:gap-y-6 lg:pt-7">
               <SpecItem
                 icon={<Ruler size={16} strokeWidth={1.4} />}
                 label={dict.yacht.length}
@@ -282,9 +288,9 @@ export default function YachtDetail({
                 icon={<Users size={16} strokeWidth={1.4} />}
                 label={dict.yacht.capacity}
                 value={
-                  yacht.capacity == null
-                    ? '—'
-                    : `${yacht.capacity} ${yacht.capacity === 1 ? dict.yacht.guest : dict.yacht.guests}`
+                  capacity == null
+                    ? (locale === 'es' ? 'Por confirmar' : 'To confirm')
+                    : `${capacity} ${capacity === 1 ? dict.yacht.guest : dict.yacht.guests}`
                 }
               />
               <SpecItem

@@ -61,6 +61,7 @@ export function conversation(
   quote: boolean,
   recommend: boolean,
   privacy: ReturnType<typeof privacyReply>,
+  countedGroup = false,
 ) {
   const en = ctx.language === 'en'
   const say = (es: string, english: string) => (en ? english : es)
@@ -186,7 +187,7 @@ export function conversation(
       'The captain checks sea conditions and port instructions. The route may change. If you can’t sail, our team will review the options for your booking.',
     )
   if (
-    matches(
+    !countedGroup && matches(
       /\b(ninos?|ninas?|bebes?|menores|hijos?|hijas?|children|kids?|bab(?:y|ies))\b/,
     )
   )

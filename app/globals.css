@@ -58,3 +58,9 @@ body {
 .yacht-filmstrip::-webkit-scrollbar {
   display: none;
 }
+
+/* Burbuja de Mar (Chatbase): arriba del boton de WhatsApp */
+#chatbase-bubble-button { bottom: 6rem !important; }
+@media (max-width: 63.999rem) {
+  #chatbase-bubble-button { bottom: 10.5rem !important; }
+}
